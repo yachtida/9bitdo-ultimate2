@@ -1,7 +1,7 @@
 name: 9BitDo Studio development tools and host validation
 on:
   push:
-    paths: ['core/**', 'config/**', 'firmware/**', 'tests/**', 'tools/**', 'docs/**', 'README.md', '.github/workflows/ff14-dev-windows.yml']
+    paths: ['core/**', 'config/**', 'samples/**', 'firmware/**', 'tests/**', 'tools/**', 'docs/**', 'README.md', '.github/workflows/ff14-dev-windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
           if ($cap.ExitCode -ne 0) { throw "Capture failed: $($cap.ExitCode)" }
           if ((Get-ChildItem screenshots/*.png).Count -ne 6) { throw "Expected six screenshots" }
           Copy-Item docs/quick-start.md dist/READ_ME.md
-          Copy-Item docs/ff14-input.md dist/PRESET_GUIDE.md
+          Copy-Item samples dist/samples -Recurse
       - uses: actions/upload-artifact@v4
         with:
           name: 9bitdo-studio-development-tools-windows
@@ -75,10 +75,46 @@ jobs:
             dist/9bitdo-preflight.exe
             dist/9bitdo-xinput-check.exe
             dist/READ_ME.md
-            dist/PRESET_GUIDE.md
+            dist/samples/*.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: 9bitdo-studio-windows-screenshots
           path: screenshots/*.png
           if-no-files-found: error
+
+  publish-preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: windows-tools
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 9bitdo-studio-development-tools-windows
+          path: package
+      - name: Create verified Windows archive
+        run: |
+          set -eux
+          test -f package/9bitdo-editor.exe
+          test -f package/9bitdo-preflight.exe
+          test -f package/9bitdo-xinput-check.exe
+          test -f package/READ_ME.md
+          test -f package/samples/FF14.json
+          test ! -e package/PRESET_GUIDE.md
+          (cd package && zip -r ../9BitDo-Studio-Windows.zip 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe READ_ME.md samples)
+          unzip -t 9BitDo-Studio-Windows.zip
+          sha256sum 9BitDo-Studio-Windows.zip > 9BitDo-Studio-Windows.zip.sha256
+      - name: Publish configuration tools on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="studio-preview-${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" 9BitDo-Studio-Windows.zip 9BitDo-Studio-Windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" 9BitDo-Studio-Windows.zip 9BitDo-Studio-Windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "9BitDo Studio Preview ${GITHUB_RUN_NUMBER}" --notes "Experimental Windows configuration tools for Ultimate 2 Wireless. Includes sample profiles and automatic local configuration backups. No firmware or stock binaries included." --prerelease
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets,isPrerelease

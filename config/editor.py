@@ -177,7 +177,7 @@ class App(QMainWindow):
         h.addWidget(save_button);outer.addWidget(header)
         work=QWidget();wl=QVBoxLayout(work);wl.setContentsMargins(19,16,19,15);wl.setSpacing(12);outer.addWidget(work,1)
         toolbar=row(10);profilebox,pl=card(margin=10,space=1);pl.addWidget(label("ACTIVE PROFILE","overline"));self.profile_title=label(self.profile_name,"section");pl.addWidget(self.profile_title);toolbar.addWidget(profilebox,1)
-        preset=select_combo([("標準パッド",2),("FF14 · 基本配置",0),("FF14 · L3/R3拡張",1)])
+        preset=select_combo([("標準パッド",2),("FF14（サンプル）",1)])
         self.preset_combo=preset;toolbar.addWidget(preset,0);toolbar.addWidget(button("プリセット適用",self.preset));toolbar.addWidget(button("入力確認",self.monitor));wl.addLayout(toolbar)
         layers=row(8);layers.addWidget(label("入力レイヤー","section"));self.layer_buttons=[]
         group=QButtonGroup(self);group.setExclusive(True)
@@ -451,7 +451,7 @@ class App(QMainWindow):
         if not ask_replace(self,"現在の割り当てをプリセットで置き換えますか？"):return
         self.apply_preset(i)
     def apply_preset(self,i):
-        self.p=defaults() if i==2 else ff14_preset(bool(i));self.profile_name="標準プロファイル" if i==2 else "カスタムプロファイル"
+        self.p=defaults() if i==2 else ff14_preset(True);self.profile_name="標準プロファイル" if i==2 else "カスタムプロファイル"
         self.modified=True;self.layer=0;self.refresh();self.status_text("プリセット適用済み · 本体へは未保存")
     def load(self):
         if not self.check_draft():return
@@ -592,17 +592,17 @@ def smoke(q):
     mode_click("normal");target_choice(("pad",1));apply_click();mode_click("inherit");apply_click();assert w.p[1][r3]["kind"]==0
     w.set_layer(0);w.select_button(BUTTONS.index("Square"));assert not w.apply_button.isEnabled() and not w.mode_buttons["normal"].isEnabled()
     w.select_button(r3)
-    # Optional game presets still contain their original bindings, but only
-    # their selector entries carry game-specific branding.
-    for i in (0,1):
-        w.preset_combo.setCurrentIndex(w.preset_combo.findData(i))
-        w.apply_preset(i)
-        assert w.p==ff14_preset(bool(i))
-        assert w.profile_title.text().startswith("カスタムプロファイル")
-        assert int(w.slot_count.text())>0
+    # Only the optional sample selector carries the game name.
+    assert w.preset_combo.count()==2
+    w.preset_combo.setCurrentIndex(w.preset_combo.findData(1))
+    w.apply_preset(1)
+    assert w.p==ff14_preset(True)
+    assert w.p[0][BUTTONS.index("L4")]["gap"]==10 and w.p[0][BUTTONS.index("R4")]["gap"]==10
+    assert w.profile_title.text().startswith("カスタムプロファイル")
+    assert int(w.slot_count.text())>0
     w.preset_combo.setCurrentIndex(w.preset_combo.findData(2));w.apply_preset(2)
     assert w.p==defaults() and w.slot_count.text()=="0"
-    w.preset_combo.setCurrentIndex(w.preset_combo.findData(0));w.apply_preset(0)
+    w.preset_combo.setCurrentIndex(w.preset_combo.findData(1));w.apply_preset(1)
     assert w.kind.currentData()==SEQ and w.guard.isChecked() and not any(x.isChecked() for x in w.mods)
     assert len(w.diagram.hit)>10
     # Exercise the real controller hotspot instead of only changing the list.
@@ -668,4 +668,5 @@ if __name__=="__main__":
         elif a.capture_ui:capture_ui(q,a.capture_ui)
         else:
             w=App();area=q.primaryScreen().availableGeometry();w.resize(max(w.minimumWidth(),min(1250,area.width()-12)),max(w.minimumHeight(),min(800,area.height()-36)));w.show();sys.exit(q.exec())
+
 

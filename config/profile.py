@@ -96,8 +96,8 @@ def ff14_preset(swap=False):
     double=("L4","R4") if swap else ("L3","R3")
     p[0][b(expanded[0])]=seq(["+LT","+RT"],guard=True)
     p[0][b(expanded[1])]=seq(["+RT","+LT"],guard=True)
-    p[0][b(double[0])]=seq(["+LT","-LT","+LT"],guard=True)
-    p[0][b(double[1])]=seq(["+RT","-RT","+RT"],guard=True)
+    p[0][b(double[0])]=seq(["+LT","-LT","+LT"],gap=10,guard=True)
+    p[0][b(double[1])]=seq(["+RT","-RT","+RT"],gap=10,guard=True)
     # Left stick / right stick remain analog. Regular pad actions remain native
     # except the explicit shifted bindings, which emit keyboard chords only.
     for layer,mod in ((1,1),(2,4),(3,2)):
@@ -133,3 +133,4 @@ def decode(raw):
         if num>16 or any(c[num:]) or (ver==1 and k==SEQ): raise ValueError("Invalid record")
         p[i//22][i%22]={"kind":k,"codes":c[:num],"gap":g,"mods":m}
     return validate(p)
+

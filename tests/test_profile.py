@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 sys.path.insert(0,"config")
 from profile import *
 p=defaults()
@@ -23,6 +24,19 @@ for swap in (False,True):
     assert sum(b["kind"]==3 for l in q[1:] for b in l)==24
     assert format_sequence(q[0][BUTTONS.index("L4" if swap else "L3")]["codes"])==["+LT","-LT","+LT"]
     for b in trigger_sources:assert q[0][BUTTONS.index(b)]["mods"]==SEQ_GUARD_FACE
+sample=json.loads(Path("samples/FF14.json").read_text(encoding="utf-8"))
+assert sample==ff14_preset(True)
+assert decode(encode(sample))==sample
+for name,trigger in (("L4","LT"),("R4","RT")):
+    b=sample[0][BUTTONS.index(name)]
+    assert b==seq(["+"+trigger,"-"+trigger,"+"+trigger],gap=10,guard=True)
+for name,first,last in (("L3","LT","RT"),("R3","RT","LT")):
+    assert sample[0][BUTTONS.index(name)]==seq(["+"+first,"+"+last],guard=True)
+assert sample[0][BUTTONS.index("PL")]["kind"]==4
+assert sample[0][BUTTONS.index("PR")]["kind"]==5
+for layer,mods in ((1,1),(2,4),(3,2)):
+    for i,name in enumerate(("A","B","X","Y","Up","Down","Left","Right"),1):
+        assert sample[layer][BUTTONS.index(name)]=={"kind":3,"codes":[KEYS[str(i)]],"gap":35,"mods":mods}
 tokens=["+M:LCtrl","+K:1","wait:50","-K:1","-M:LCtrl","+RT","-RT","+RT"]
 assert format_sequence(parse_sequence(tokens))==tokens
 q=defaults();q[0][BUTTONS.index("LB")]={"kind":4,"codes":[],"gap":35,"mods":0};validate(q)
@@ -40,3 +54,4 @@ try:decode(old)
 except ValueError:pass
 else:raise AssertionError("version mismatch")
 print("sequence codec: presets, 72-slot maps, syntax, bounds and backwards compatibility passed")
+
