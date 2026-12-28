@@ -8,8 +8,8 @@
     {"kind": 2, "codes": [5], "gap": 35, "mods": 0},
     {"kind": 2, "codes": [6], "gap": 35, "mods": 0},
     {"kind": 2, "codes": [7], "gap": 35, "mods": 0},
-    {"kind": 6, "codes": [6, 7], "gap": 35, "mods": 1},
-    {"kind": 6, "codes": [7, 6], "gap": 35, "mods": 1},
+    {"kind": 2, "codes": [8], "gap": 35, "mods": 0},
+    {"kind": 2, "codes": [9], "gap": 35, "mods": 0},
     {"kind": 2, "codes": [10], "gap": 35, "mods": 0},
     {"kind": 2, "codes": [11], "gap": 35, "mods": 0},
     {"kind": 1, "codes": [], "gap": 35, "mods": 0},
@@ -20,8 +20,8 @@
     {"kind": 2, "codes": [17], "gap": 35, "mods": 0},
     {"kind": 4, "codes": [], "gap": 35, "mods": 0},
     {"kind": 5, "codes": [], "gap": 35, "mods": 0},
-    {"kind": 6, "codes": [6, 38, 6], "gap": 10, "mods": 1},
-    {"kind": 6, "codes": [7, 39, 7], "gap": 10, "mods": 1}
+    {"kind": 6, "codes": [6, 38, 6], "gap": 15, "mods": 1},
+    {"kind": 6, "codes": [7, 39, 7], "gap": 15, "mods": 1}
   ],
   [
     {"kind": 3, "codes": [30], "gap": 35, "mods": 1},

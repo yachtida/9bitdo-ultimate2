@@ -1,7 +1,7 @@
 name: 9BitDo Studio development tools and host validation
 on:
   push:
-    paths: ['core/**', 'config/**', 'samples/**', 'firmware/**', 'tests/**', 'tools/**', 'docs/**', 'README.md', '.github/workflows/ff14-dev-windows.yml']
+    paths: ['core/**', 'config/**', 'samples/**', 'firmware/**', 'tests/**', 'tools/**', 'diagnostics/**', 'docs/**', 'README.md', '.github/workflows/ff14-dev-windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,11 +46,15 @@ jobs:
           python tests/test_preflight.py
           python tests/test_xinput_check.py
           python config/editor.py --self-test
-      - name: Package GUI and read-only diagnostics
+          python diagnostics/slot_inspect.py --self-test
+      - name: Package editor, guarded installers and diagnostics
         run: |
           python -m PyInstaller --clean --onefile --windowed --name 9bitdo-editor config/editor.py
           python -m PyInstaller --clean --onefile --console --name 9bitdo-preflight tools/preflight.py
           python -m PyInstaller --clean --onefile --console --name 9bitdo-xinput-check tools/xinput_check.py
+          python -m PyInstaller --clean --onefile --console --name 9bitdo-receiver-qualification tools/receiver_install.py
+          python -m PyInstaller --clean --onefile --console --name 9bitdo-controller-qualification tools/controller_install.py
+          python -m PyInstaller --clean --onefile --console --paths config --name 9bitdo-slot-inspect diagnostics/slot_inspect.py
       - name: Verify packaged entry points
         shell: pwsh
         run: |
@@ -65,7 +69,16 @@ jobs:
           if (-not $cap.WaitForExit(60000)) { $cap.Kill(); throw "Capture timed out" }
           if ($cap.ExitCode -ne 0) { throw "Capture failed: $($cap.ExitCode)" }
           if ((Get-ChildItem screenshots/*.png).Count -ne 6) { throw "Expected six screenshots" }
+          .\dist\9bitdo-receiver-qualification.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Receiver qualification self-test failed" }
+          .\dist\9bitdo-controller-qualification.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Controller qualification self-test failed" }
+          .\dist\9bitdo-slot-inspect.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Slot inspector self-test failed" }
+          Copy-Item README.md dist/README.md
           Copy-Item docs/quick-start.md dist/READ_ME.md
+          Copy-Item docs dist/docs -Recurse
+          Copy-Item tools/LICENSE-upstream.txt dist/LICENSE-upstream.txt
           Copy-Item samples dist/samples -Recurse
       - uses: actions/upload-artifact@v4
         with:
@@ -74,7 +87,13 @@ jobs:
             dist/9bitdo-editor.exe
             dist/9bitdo-preflight.exe
             dist/9bitdo-xinput-check.exe
+            dist/9bitdo-receiver-qualification.exe
+            dist/9bitdo-controller-qualification.exe
+            dist/9bitdo-slot-inspect.exe
+            dist/README.md
             dist/READ_ME.md
+            dist/docs/*.md
+            dist/LICENSE-upstream.txt
             dist/samples/*.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -100,13 +119,22 @@ jobs:
           test -f package/9bitdo-editor.exe
           test -f package/9bitdo-preflight.exe
           test -f package/9bitdo-xinput-check.exe
+          test -f package/9bitdo-receiver-qualification.exe
+          test -f package/9bitdo-controller-qualification.exe
+          test -f package/9bitdo-slot-inspect.exe
+          test -f package/README.md
           test -f package/READ_ME.md
+          test -f package/docs/receiver-qualification.md
+          test -f package/docs/controller-qualification.md
+          test -f package/docs/quick-start.md
+          test -f package/docs/development.md
+          test -f package/LICENSE-upstream.txt
           test -f package/samples/FF14.json
           test ! -e package/PRESET_GUIDE.md
-          (cd package && zip -r ../9BitDo-Studio-Windows.zip 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe READ_ME.md samples)
+          (cd package && zip -r ../9BitDo-Studio-Windows.zip 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe 9bitdo-receiver-qualification.exe 9bitdo-controller-qualification.exe 9bitdo-slot-inspect.exe README.md READ_ME.md LICENSE-upstream.txt samples docs)
           unzip -t 9BitDo-Studio-Windows.zip
           sha256sum 9BitDo-Studio-Windows.zip > 9BitDo-Studio-Windows.zip.sha256
-      - name: Publish configuration tools on GitHub Releases
+      - name: Publish complete Windows development kit on GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -115,6 +143,7 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" 9BitDo-Studio-Windows.zip 9BitDo-Studio-Windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$tag" 9BitDo-Studio-Windows.zip 9BitDo-Studio-Windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "9BitDo Studio Preview ${GITHUB_RUN_NUMBER}" --notes "Experimental Windows configuration tools for Ultimate 2 Wireless. Includes sample profiles and automatic local configuration backups. No firmware or stock binaries included." --prerelease
+            gh release create "$tag" 9BitDo-Studio-Windows.zip 9BitDo-Studio-Windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "9BitDo Studio Preview ${GITHUB_RUN_NUMBER}" --notes "Experimental Windows kit for Ultimate 2 Wireless controller v1.10 and 2.4 GHz receiver v1.06 ONLY. Includes guarded firmware installation/recovery and settings tools, sample profiles and instructions. Flash at your own risk; no proprietary stock firmware included." --prerelease
           fi
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets,isPrerelease
+

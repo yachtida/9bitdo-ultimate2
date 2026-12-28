@@ -188,7 +188,7 @@ def run(mode,root,confirm=input,hid_module=None):
             if cur=="STOCK":print("すでに純正と一致。書込みなし。");return 0
             target=old;phrase="RESTORE CONTROLLER"
         else:raise ValueError("unknown operation")
-        print("実機で初めて試す開発版です。本体が動作不能になり、復旧できない可能性があります。")
+        print("限られた実機で検証した開発版です。自己責任で実行してください。本体が動作不能になり、復旧できない可能性があります。")
         print("受信機は外したまま。PCはAC電源接続、コントローラーはUSB接続を維持してください。")
         if confirm(f"本当に本体だけ変更するなら {phrase} と入力: ").strip()!=phrase:
             print("キャンセル。書込みなし。");return 0
@@ -224,7 +224,7 @@ def main():
     if "--self-test" in sys.argv:self_test();return 0
     print("9BitDo Studio / コントローラー本体の段階的実機検証\n対象: Ultimate 2 Wireless 本体 v1.10 のみ")
     print("1: 読み取り検査＋PC上に純正バックアップ（書込みなし）")
-    print("2: 本体だけ実験版へ変更（標準プロファイル・未実機検証）")
+    print("2: 本体だけ実験版へ変更（標準プロファイル・動作保証なし）")
     print("3: 本体だけ純正v1.10へ復旧")
     choice=input("番号を選択: ").strip()
     if choice not in ("1","2","3"):print("キャンセル");return 1
@@ -234,3 +234,4 @@ def main():
     except BaseException as e:print(f"FAIL: {e}");rc=1
     input("Enterで終了: ");return rc
 if __name__=="__main__":raise SystemExit(main())
+

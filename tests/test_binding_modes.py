@@ -26,8 +26,8 @@ for key in (4,58,164):
 roundtrip(compile_mode("keyboard",("key",None),mods=2))
 for layer in (4,5):roundtrip(compile_mode("layer",layer))
 roundtrip(compile_mode("disabled"))
-for swap in (False,True):
-    for layer in ff14_preset(swap):
+for profile in (defaults(),ff14_preset()):
+    for layer in profile:
         for b in layer:
             p=project(b)
             if p["mode"] not in ("inherit","advanced"):
@@ -37,3 +37,4 @@ assert project({"kind":3,"codes":[4,5],"gap":35,"mods":0})["mode"]=="advanced"
 try:compile_mode("combo",("pad",6),6);raise AssertionError("duplicate button accepted")
 except ValueError:pass
 print("Mode projections: exact firmware binding roundtrip, ordered hold, double-tap and release passed")
+

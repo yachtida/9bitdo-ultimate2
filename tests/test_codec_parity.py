@@ -12,7 +12,10 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["gcc","-std=c11","-Wall","-Wextra","-Werror","-shared","-fPIC","core/remap.c","-o",str(lib)],check=True)
     v=C.CDLL(str(lib)).binding_valid;v.argtypes=[C.POINTER(B),C.c_uint8,C.c_uint8];v.restype=C.c_bool
     cases=[]
-    for p in (defaults(),ff14_preset(),ff14_preset(True)):
+    ordered=defaults()
+    ordered[0][BUTTONS.index("R3")]=seq(["+RT","+LT"],guard=True)
+    ordered[0][BUTTONS.index("L3")]=seq(["+LT","+RT"],guard=True)
+    for p in (defaults(),ff14_preset(),ordered):
         for l,row in enumerate(p):
             for i,b in enumerate(row):cases.append((l,i,b))
     ops=list(PAD)+[PAD_UP+k for k in PAD]+list(range(KEY_DOWN,WAIT+1))
@@ -27,3 +30,4 @@ with tempfile.TemporaryDirectory() as d:
         except ValueError:py=False
         assert bool(v(C.byref(bb),l,i))==py,(l,i,b,py)
 print(f"C/Python codec parity: {len(cases)} matching validation cases")
+

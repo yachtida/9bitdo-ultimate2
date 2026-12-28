@@ -16,22 +16,17 @@ try:encode(p)
 except ValueError:pass
 else:raise AssertionError("duplicate accepted")
 print("profile codec: round-trip, CRC rejection, invalid mapping rejection passed")
-for swap in (False,True):
-    q=ff14_preset(swap)
-    assert len(encode(q))==1772 and decode(encode(q))==q
-    trigger_sources=["L3","R3","L4","R4"]
-    assert len([b for b in q[0] if b["kind"]==SEQ])==4
-    assert sum(b["kind"]==3 for l in q[1:] for b in l)==24
-    assert format_sequence(q[0][BUTTONS.index("L4" if swap else "L3")]["codes"])==["+LT","-LT","+LT"]
-    for b in trigger_sources:assert q[0][BUTTONS.index(b)]["mods"]==SEQ_GUARD_FACE
 sample=json.loads(Path("samples/FF14.json").read_text(encoding="utf-8"))
-assert sample==ff14_preset(True)
-assert decode(encode(sample))==sample
+assert sample==ff14_preset()
+assert len(encode(sample))==1772 and decode(encode(sample))==sample
+assert len([b for b in sample[0] if b["kind"]==SEQ])==2
+assert sum(b["kind"]==3 for l in sample[1:] for b in l)==24
 for name,trigger in (("L4","LT"),("R4","RT")):
     b=sample[0][BUTTONS.index(name)]
-    assert b==seq(["+"+trigger,"-"+trigger,"+"+trigger],gap=10,guard=True)
-for name,first,last in (("L3","LT","RT"),("R3","RT","LT")):
-    assert sample[0][BUTTONS.index(name)]==seq(["+"+first,"+"+last],guard=True)
+    assert b==seq(["+"+trigger,"-"+trigger,"+"+trigger],gap=15,guard=True)
+for name in ("L3","R3"):
+    assert sample[0][BUTTONS.index(name)]==defaults()[0][BUTTONS.index(name)]
+    assert all(sample[l][BUTTONS.index(name)]["kind"]==0 for l in (1,2,3))
 assert sample[0][BUTTONS.index("PL")]["kind"]==4
 assert sample[0][BUTTONS.index("PR")]["kind"]==5
 for layer,mods in ((1,1),(2,4),(3,2)):
@@ -53,5 +48,6 @@ old=bytearray(encode(ff14_preset()));old[4:6]=b"\x01\x00"
 try:decode(old)
 except ValueError:pass
 else:raise AssertionError("version mismatch")
-print("sequence codec: presets, 72-slot maps, syntax, bounds and backwards compatibility passed")
+print("sequence codec: optional sample, keyboard layers, syntax, bounds and backwards compatibility passed")
+
 

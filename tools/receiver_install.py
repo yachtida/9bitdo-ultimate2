@@ -211,7 +211,7 @@ def run(mode,root,confirm=input,hid_module=None):
             if cur=="STOCK":print("すでに純正と一致。書込みなし。");return 0
             target=old;phrase="RESTORE RECEIVER"
         else:raise ValueError("unknown operation")
-        print("実機で初めて試す開発版です。動作不能になる可能性・復旧できない可能性があります。")
+        print("限られた実機で検証した開発版です。自己責任で実行してください。動作不能になる可能性・復旧できない可能性があります。")
         print("AC電源接続を確認し、純正ソフトを終了。本体はOFF・USBを外したまま。受信機を抜かないでください。")
         if confirm(f"本当に受信機だけ変更するなら {phrase} と入力: ").strip()!=phrase:
             print("キャンセル。書込みなし。");return 0
@@ -265,3 +265,4 @@ def main():
     input("Enterで終了: ")
     return rc
 if __name__=="__main__":raise SystemExit(main())
+
