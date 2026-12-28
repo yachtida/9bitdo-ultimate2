@@ -54,3 +54,16 @@ The profile record remains 20 bytes (16-byte instruction payload); v2 recognizes
 See the [quick start and physical preflight](docs/quick-start.md) and [optional preset guide](docs/ff14-input.md). New host tests cover ACK-gated transition, cancellation, ownership, timer wrap, trigger transition guard, profile format and C/Python validator parity. No physical flash has been performed. The firmware and configuration transport remain experimental, not ready for daily use without the staged hardware qualification above.
 
 Controller art is an independently drawn interactive schematic based on the [Ultimate 2 Wireless product photographs](https://www.8bitdo.com/ultimate-2-wireless-controller/) and the [official control layout](https://download.8bitdo.com/Manual/Controller/Ultimate/Ultimate-2-Wireless-Controller.pdf). No manufacturer product image is distributed. Rear and top views are oriented from the back (physical right is at image left).
+
+## Staged receiver hardware qualification
+
+After the stock controller and receiver both pass read-only preflight, the separate
+[receiver qualification tool](docs/receiver-qualification.md) can make and verify
+a local stock backup without writing to the device (menu 1).
+Menus 2 and 3 require typed confirmation and are restricted to the exact v1.06
+receiver and the two affected application sectors, with checksum-sector invalidation,
+checksum-last programming and full-image readback. The stock recovery copy and
+bootloader remain untouched. Hardware programming and recovery have **not yet been
+validated**; do not treat this experimental tool as a release or flash the controller
+together with the receiver. No stock binaries are shipped. The generated candidate
+contains only our patch and its pinned hashes.
