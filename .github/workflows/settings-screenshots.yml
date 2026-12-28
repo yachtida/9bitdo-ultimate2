@@ -1,0 +1,21 @@
+name: Settings UI screenshots
+on:
+  push:
+    branches: [preview/settings-ui]
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow
+      - run: python tools/capture_settings.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9bitdo-settings-screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
