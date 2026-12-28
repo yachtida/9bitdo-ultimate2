@@ -1,0 +1,32 @@
+name: Promote verified Windows kit
+on:
+  push:
+    branches: [preview/complete-kit]
+    paths: ['.github/workflows/promote-verified-kit.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify source and download tested artifact
+        run: |
+          set -eu
+          sha=4964c04ddeab44c35c19ff7a23627f6ad72f6082
+          gh run view 52336644833 --repo "$GITHUB_REPOSITORY" --json headSha,conclusion | jq -e --arg sha "$sha" '.headSha == $sha and .conclusion == "success"'
+          gh run download 52336644833 --repo "$GITHUB_REPOSITORY" --name 9bitdo-studio-development-tools-windows --dir package
+      - name: Verify and publish complete development preview
+        run: |
+          set -eux
+          cd package
+          for f in 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe 9bitdo-receiver-qualification.exe 9bitdo-controller-qualification.exe 9bitdo-slot-inspect.exe 9bitdo-slot-repair.exe README.md READ_ME.md LICENSE-upstream.txt docs/quick-start.md docs/controller-qualification.md docs/receiver-qualification.md docs/development.md samples/FF14.json; do test -f "$f"; done
+          test ! -e PRESET_GUIDE.md
+          zip -r ../9BitDo-Studio-Windows.zip 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe 9bitdo-receiver-qualification.exe 9bitdo-controller-qualification.exe 9bitdo-slot-inspect.exe 9bitdo-slot-repair.exe README.md READ_ME.md LICENSE-upstream.txt samples docs
+          cd ..
+          unzip -t 9BitDo-Studio-Windows.zip
+          sha256sum 9BitDo-Studio-Windows.zip > 9BitDo-Studio-Windows.zip.sha256
+          gh release create studio-preview-15 9BitDo-Studio-Windows.zip 9BitDo-Studio-Windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --target 4964c04ddeab44c35c19ff7a23627f6ad72f6082 --title "9BitDo Studio Preview 15 - complete kit" --notes "Promoted from the successful Windows build. Includes configuration editor, guarded installation and recovery, and 15ms sample. Experimental: 16-byte configuration transfer and known damaged slot recovery still require physical validation. Use at your own risk. No proprietary stock firmware." --prerelease
+          gh release view studio-preview-15 --repo "$GITHUB_REPOSITORY" --json url,assets,isPrerelease
