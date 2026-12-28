@@ -23,7 +23,7 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_keyboard_rf.c
 gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_raw_bridge.c -o raw-test && ./raw-test
 ```
 Target compilation: `tc32-elf-gcc -std=c99 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -c core/remap.c` (produced 1360 bytes of text; requires firmware memset binding).
-Settings app: Python 3.10+ with Tkinter. `python config/editor.py` supports JSON/binary export and guarded experimental HID read/write via hidapi. No firmware flashing. The app will refuse stock firmware, active macro slot, unknown slot contents or missing receiver capability.
+Settings app: Python 3.10+ with PySide6-Essentials 6.8.3 (install with pip). `python config/editor.py` supports JSON/binary export and guarded experimental HID read/write via hidapi. No firmware flashing. The app will refuse stock firmware, active macro slot, unknown slot contents or missing receiver capability.
 
 Sources are independently authored except upstream references. No vendor binary or personal config included.
 
@@ -49,6 +49,6 @@ Before permitting actual programming, verify receiver endpoint-2 buffer layout a
 
 The firmware now uses one bounded hold-sequence engine for ordered holds, a trigger double-tap followed by a hold (WXHB), mixed keyboard/pad transitions and optional per-transition delay. The sequence never loops; the final state belongs to the physical input that invoked it. An optional LT/RT-only guard cancels face/direction presses that begin before the final trigger state has been RF-acknowledged, requiring a fresh press to avoid a wrong cross hotbar. RF ACK is not USB acceptance; verify actual XInput/HID reports physically.
 
-The profile record remains 20 bytes (16-byte instruction payload); v2 recognizes sequence bindings, while v1 profiles remain importable. The config capability version is bumped to 2 to prevent accidental configuration of an old firmware candidate. The Square gesture now records press/release edges while one extra is held, allowing RT→release→RT capture; ambiguous scans are rejected. The receiver patch is unchanged. Windows GUI includes a visual step editor, FF14 72-slot presets (swap L3/R3 and L4/R4), and a local focused read-only XInput/keyboard input monitor.
+The profile record remains 20 bytes (16-byte instruction payload); v2 recognizes sequence bindings, while v1 profiles remain importable. The config capability version is bumped to 2 to prevent accidental configuration of an old firmware candidate. The Square gesture now records press/release edges while one extra is held, allowing RT→release→RT capture; ambiguous scans are rejected. The receiver patch is unchanged. Windows 9BitDo Studio GUI includes a native dark theme, clickable front/rear controller diagram, visual step editor, FF14 72-slot presets (swap L3/R3 and L4/R4), and a local focused read-only XInput/keyboard input monitor.
 
 See [FF14 setup and physical preflight](docs/ff14-input.md). New host tests cover ACK-gated transition, cancellation, ownership, timer wrap, XHB guard, profile format and C/Python validator parity. No physical flash has been performed. The firmware and configuration transport remain experimental, not ready for daily use without the staged hardware qualification above.

@@ -1,202 +1,465 @@
-"""9BitDo profile editor, offline and guarded optional settings transport.
-Never flashes firmware or injects live OS input."""
-import json,tkinter as tk
+"""9BitDo Studio — offline-first native Qt configuration application.
+Profile codec and guarded device transport are unchanged. Never flashes firmware."""
+import argparse,ctypes as C,json,os,sys,time
 from datetime import datetime
-from tkinter import ttk,filedialog,messagebox
 from pathlib import Path
+from PySide6.QtCore import Qt,QTimer,QSize,QThread,QEventLoop,QEvent,QPoint
+from PySide6.QtGui import QFont,QKeySequence
+from PySide6.QtWidgets import (QApplication,QMainWindow,QDialog,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QGridLayout,
+    QScrollArea,QListWidget,QListWidgetItem,QComboBox,QLineEdit,QSpinBox,QCheckBox,QLabel,QMessageBox,
+    QFileDialog,QButtonGroup,QProgressBar,QSizePolicy,QProgressDialog)
 from profile import *
+from studio_widgets import *
 
-class SequenceDialog:
+KIND_LABELS=("通常レイヤーを継承","無効","ゲームパッド","キーボード","レイヤー PL","レイヤー PR","入力シーケンス")
+NAMES={"Select":"ビュー","Start":"メニュー","Square":"本体登録 ■","Home":"電源 / ホーム"}
+OP_LABELS=("Pad 押下","Pad 解放","キー押下","キー解放","修飾キー押下","修飾キー解放","待機")
+def describe(b):
+    k=b["kind"]
+    if k==2:return " → ".join(BUTTONS[c] for c in b["codes"])
+    if k==3:return " + ".join([n.replace("LCtrl","Ctrl").replace("LShift","Shift").replace("LAlt","Alt") for i,n in enumerate(MOD_NAMES) if b["mods"]&(1<<i)]+[KEY_NAMES.get(c,str(c)) for c in b["codes"]])
+    if k==SEQ:return "  ".join(format_sequence(b["codes"]))
+    return ("継承","無効","","","PL レイヤー","PR レイヤー","")[k]
+def divider():
+    q=QFrame();q.setFixedHeight(1);q.setStyleSheet(f"background:{LINE};");return q
+def select_combo(entries):
+    c=Combo()
+    for text,value in entries:c.addItem(text,value)
+    return c
+def show_error(parent,title,e):QMessageBox.critical(parent,title,str(e))
+def ask_replace(parent,text):
+    return QMessageBox.question(parent,"確認",text,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
+def export_text(b):
+    if b["kind"]==SEQ:return ", ".join(format_sequence(b["codes"]))
+    if b["kind"]==2:return ", ".join(BUTTONS[c] for c in b["codes"])
+    if b["kind"]==3:return ", ".join(KEY_NAMES.get(c,str(c)) for c in b["codes"])
+    return ""
+def sequence_state(tokens):
+    """Final ownership computed from the same bytecode semantics as firmware."""
+    try:
+        c=parse_sequence(tokens);validate_sequence(c,35,0)
+        pad=set();keys=set();mods=0
+        for op,arg in sequence_steps(c):
+            if op<32:pad.add(op)
+            elif op<64:pad.discard(op-PAD_UP)
+            elif op==KEY_DOWN:keys.add(arg)
+            elif op==KEY_UP:keys.discard(arg)
+            elif op==MOD_DOWN:mods|=arg
+            elif op==MOD_UP:mods&=~arg
+        held=[BUTTONS[i] for i in sorted(pad)]+[n for i,n in enumerate(MOD_NAMES) if mods&(1<<i)]+[KEY_NAMES.get(k,str(k)) for k in sorted(keys)]
+        return "  +  ".join(held) or "すべて解放"
+    except Exception:return "未確定"
+class DeviceTask(QThread):
+    def __init__(self,action):
+        super().__init__();self.action=action;self.result=None;self.error=None
+    def run(self):
+        try:self.result=self.action()
+        except Exception as e:self.error=e
+def run_device(parent,title,action):
+    # Device is accessed on one worker thread. The modal progress window blocks
+    # concurrent writes and cannot be cancelled while transport is in flight.
+    task=DeviceTask(action)
+    dlg=QProgressDialog(title,"",0,0,parent);dlg.setWindowTitle("本体との通信")
+    dlg.setCancelButton(None);dlg.setWindowFlag(Qt.WindowType.WindowCloseButtonHint,False)
+    dlg.setWindowModality(Qt.WindowModality.ApplicationModal);dlg.setMinimumDuration(0)
+    loop=QEventLoop();task.finished.connect(loop.quit);parent.setEnabled(False);dlg.show()
+    try:
+        task.start()
+        if task.isRunning():loop.exec()
+        task.wait()
+    finally:dlg.close();parent.setEnabled(True)
+    if task.error:raise task.error
+    return task.result
+class SequenceDialog(QDialog):
     def __init__(self,parent,codes,gap,guard,on_accept):
-        self.window=tk.Toplevel(parent);self.window.title("入力シーケンス編集")
-        self.window.transient(parent);self.window.grab_set();self.window.geometry("620x520")
-        self.on_accept=on_accept
-        f=ttk.Frame(self.window,padding=14);f.pack(fill="both",expand=True)
-        ttk.Label(f,text="押下・解放・待機を順序どおり登録",font=("TkDefaultFont",15)).pack(anchor="w")
-        ttk.Label(f,text="最後の入力状態は物理ボタンを離すまで維持します。ループしません。").pack(anchor="w",pady=6)
-        row=ttk.Frame(f);row.pack(fill="x",pady=6)
-        self.gap=tk.StringVar(value=str(gap));ttk.Label(row,text="既定の間隔 (10–255 ms)").pack(side="left")
-        ttk.Spinbox(row,from_=10,to=255,textvariable=self.gap,width=7).pack(side="left",padx=8)
-        self.guard=tk.BooleanVar(value=guard);ttk.Checkbutton(f,text="XHB誤爆防止（切替完了までABXY/十字入力は取り消す）",variable=self.guard,command=self.summary).pack(anchor="w")
-        self.steps=tk.Listbox(f,exportselection=False,height=10);self.steps.pack(fill="both",expand=True)
-        for step in format_sequence(codes):self.steps.insert("end",step)
-        edit=ttk.Frame(f);edit.pack(fill="x",pady=6)
-        self.op=tk.StringVar(value="Pad押下");self.arg=tk.StringVar()
-        kinds=("Pad押下","Pad解放","キー押下","キー解放","修飾キー押下","修飾キー解放","待機")
-        c=ttk.Combobox(edit,textvariable=self.op,values=kinds,state="readonly",width=16);c.pack(side="left")
-        self.argbox=ttk.Combobox(edit,textvariable=self.arg,width=14,state="readonly");self.argbox.pack(side="left",padx=5)
-        c.bind("<<ComboboxSelected>>",lambda _:self.args());self.args()
-        ttk.Button(edit,text="追加",command=self.add).pack(side="left")
-        for caption,cmd in (("↑",lambda:self.move(-1)),("↓",lambda:self.move(1)),("削除",self.remove)):
-            ttk.Button(edit,text=caption,command=cmd,width=5).pack(side="left",padx=2)
-        quick=ttk.Frame(f);quick.pack(fill="x",pady=5)
-        for caption,tokens in (("RT×2保持",["+RT","-RT","+RT"]),("LT×2保持",["+LT","-LT","+LT"]),
-                               ("RT→LT",["+RT","+LT"]),("LT→RT",["+LT","+RT"])):
-            ttk.Button(quick,text=caption,command=lambda t=tokens:self.replace(t)).pack(side="left",padx=2)
-        self.preview=ttk.Label(f,text="");self.preview.pack(anchor="w",pady=5)
-        ttk.Button(f,text="適用",command=self.accept).pack(anchor="e");self.gap.trace_add("write",lambda *_:self.summary());self.summary()
-    def args(self):
-        op=self.op.get()
-        vals=[BUTTONS[i] for i in sorted(PAD)] if op.startswith("Pad") else list(KEYS) if op.startswith("キー") else list(MOD_NAMES) if op.startswith("修飾") else ["10","20","35","50","80","100","150","200","255"]
-        self.argbox.configure(values=vals,state="normal" if op=="待機" else "readonly")
-        self.arg.set(vals[0])
-    def values(self):return list(self.steps.get(0,"end"))
-    def summary(self):
-        try:
-            c=parse_sequence(self.values());validate_sequence(c,int(self.gap.get()),SEQ_GUARD_FACE if self.guard.get() else 0)
-            self.preview.configure(text=f"{len(c)}/16バイト • 最終状態保持")
-        except Exception as e:self.preview.configure(text=str(e))
-    def add(self):
-        op=self.op.get();a=self.arg.get()
-        prefix="+" if op.endswith("押下") else "-"
-        token="wait:"+a if op=="待機" else prefix+("K:" if op.startswith("キー") else "M:" if op.startswith("修飾") else "")+a
-        try:parse_sequence([token])
-        except Exception as e:messagebox.showerror("入力エラー",str(e),parent=self.window);return
-        self.steps.insert("end",token);self.summary()
-    def replace(self,tokens):
-        self.steps.delete(0,"end")
-        for token in tokens:self.steps.insert("end",token)
+        super().__init__(parent);self.setWindowTitle("入力シーケンス | 9BitDo Studio")
+        self.resize(860,710);self.setMinimumSize(720,625);self.on_accept=on_accept
+        layout=QVBoxLayout(self);layout.setContentsMargins(20,18,20,18);layout.setSpacing(10)
+        top=row();left=QVBoxLayout();left.addWidget(label("INPUT SEQUENCE","overline"));left.addWidget(label("入力シーケンスを構成","title"));left.addWidget(label("押下・解放・待機を組み合わせて、最後の状態を保持。ループはしません。","subtitle",True));top.addLayout(left,1)
+        top.addWidget(label("HOLD","badge"),0,Qt.AlignmentFlag.AlignTop);layout.addLayout(top)
+        quick= row();quick.addWidget(label("テンプレート","subtitle"));quick.addStretch()
+        for text,tokens in (("RT ×2 保持",["+RT","-RT","+RT"]),("LT ×2 保持",["+LT","-LT","+LT"]),("RT → LT",["+RT","+LT"]),("LT → RT",["+LT","+RT"])):
+            quick.addWidget(button(text,lambda _,t=tokens:self.replace(t),"segment"))
+        layout.addLayout(quick)
+        main=row(12);timeline,tl=card(margin=13);tl.addWidget(label("タイムライン","section"))
+        self.steps=QListWidget();self.steps.setAlternatingRowColors(False);self.steps.setSpacing(3);tl.addWidget(self.steps,1)
+        self.steps.currentRowChanged.connect(self.select_step)
+        tools=row();tools.addWidget(button("▲",lambda:self.move(-1)));tools.addWidget(button("▼",lambda:self.move(1)));tools.addStretch();tools.addWidget(button("削除",self.remove));tl.addLayout(tools)
+        main.addWidget(timeline,3)
+        panel,pr=card(margin=12,space=7);pr.addWidget(label("ステップを編集","section"))
+        pr.addWidget(label("アクション","subtitle"));self.op=select_combo([(s,i) for i,s in enumerate(OP_LABELS)]);pr.addWidget(self.op)
+        pr.addWidget(label("対象 / 時間 (ms)","subtitle"));self.arg=Combo();pr.addWidget(self.arg)
+        self.op.currentIndexChanged.connect(self.args);self.args()
+        action=row();action.addWidget(button("＋ 追加",self.add,"primary"));action.addWidget(button("更新",self.change));pr.addLayout(action)
+        pr.addWidget(divider());pr.addWidget(label("既定の間隔","subtitle"));self.gap=Spin();self.gap.setRange(10,255);self.gap.setValue(gap);self.gap.setSuffix(" ms");pr.addWidget(self.gap)
+        self.guard=Check("XHB切替時の誤爆防止");self.guard.setChecked(guard);self.guard.setToolTip("切替完了前のABXY/十字キーは取り消し、再押下が必要です");pr.addWidget(self.guard)
+        pr.addWidget(label("待機ステップで個別の間隔を指定できます。","subtitle",True));pr.addStretch();main.addWidget(panel,2)
+        layout.addLayout(main,1)
+        final,fl=card("inset",12,5);fl.addWidget(label("ボタンを離すまで維持する最終出力","overline"));self.final=label("","section");fl.addWidget(self.final)
+        self.status=label("","subtitle",True);fl.addWidget(self.status);layout.addWidget(final)
+        foot=row();foot.addStretch();foot.addWidget(button("キャンセル",self.reject,"ghost"));self.ok=button("適用する",self.apply,"primary");foot.addWidget(self.ok);layout.addLayout(foot)
+        self.gap.valueChanged.connect(self.summary);self.guard.toggled.connect(self.summary)
+        self.replace(format_sequence(codes))
+    def tokens(self):return [self.steps.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.steps.count())]
+    def step_text(self,i,t):
+        if t.startswith("wait:"):return f"{i+1:02d}    待機       {t.split(':')[1]} ms"
+        return f"{i+1:02d}    {'押下  ↓' if t[0]=='+' else '解放  ↑'}     {t[1:].replace('K:','KEY · ').replace('M:','MOD · ')}"
+    def replace(self,tokens,index=None):
+        self.steps.blockSignals(True);self.steps.clear()
+        for i,t in enumerate(tokens):
+            it=QListWidgetItem(self.step_text(i,t));it.setData(Qt.ItemDataRole.UserRole,t);it.setSizeHint(QSize(200,39));self.steps.addItem(it)
+        self.steps.blockSignals(False)
+        if tokens:self.steps.setCurrentRow(min(index if index is not None else 0,len(tokens)-1))
         self.summary()
+    def args(self):
+        i=self.op.currentData()
+        vals=[BUTTONS[n] for n in sorted(PAD)] if i in (0,1) else list(KEYS) if i in (2,3) else list(MOD_NAMES) if i in (4,5) else [str(i) for i in (10,20,35,50,80,100,150,200,255)]
+        self.arg.clear();self.arg.setEditable(i==6);self.arg.addItems(vals)
+    def select_step(self,i):
+        if i<0:return
+        t=self.steps.item(i).data(Qt.ItemDataRole.UserRole)
+        if t.startswith("wait:"):op=6;arg=t[5:]
+        else:
+            down=t.startswith("+");arg=t[1:];op=0
+            if arg.startswith("K:"):op=2;arg=arg[2:]
+            elif arg.startswith("M:"):op=4;arg=arg[2:]
+            if not down:op+=1
+        self.op.setCurrentIndex(op);self.args()
+        if self.arg.findText(arg)<0:self.arg.addItem(arg)
+        self.arg.setCurrentText(arg)
+    def current_token(self):
+        i=self.op.currentData();a=self.arg.currentText()
+        t="wait:"+a if i==6 else ("+" if i%2==0 else "-")+("K:" if i in (2,3) else "M:" if i in (4,5) else "")+a
+        parse_sequence([t]);return t
+    def add(self):
+        try:
+            tokens=self.tokens();tokens.append(self.current_token());self.replace(tokens,len(tokens)-1)
+        except Exception as e:show_error(self,"ステップ入力",e)
+    def change(self):
+        i=self.steps.currentRow()
+        if i<0:return
+        try:
+            tokens=self.tokens();tokens[i]=self.current_token();self.replace(tokens,i)
+        except Exception as e:show_error(self,"ステップ入力",e)
     def move(self,d):
-        selected=self.steps.curselection()
-        if not selected:return
-        i=selected[0];j=i+d
-        if not 0<=j<self.steps.size():return
-        s=self.steps.get(i);self.steps.delete(i);self.steps.insert(j,s);self.steps.selection_set(j);self.summary()
+        i=self.steps.currentRow();j=i+d;tokens=self.tokens()
+        if 0<=i<len(tokens) and 0<=j<len(tokens):tokens[i],tokens[j]=tokens[j],tokens[i];self.replace(tokens,j)
     def remove(self):
-        if s:=self.steps.curselection():self.steps.delete(s[0]);self.summary()
-    def accept(self):
+        i=self.steps.currentRow();tokens=self.tokens()
+        if 0<=i<len(tokens):tokens.pop(i);self.replace(tokens,max(0,i-1))
+    def summary(self):
+        tokens=self.tokens();self.final.setText(sequence_state(tokens))
         try:
-            b=seq(self.values(),int(self.gap.get()),self.guard.get());self.on_accept(b);self.window.destroy()
-        except Exception as e:messagebox.showerror("シーケンスエラー",str(e),parent=self.window)
-
-class App:
-    def __init__(self,root):
-        self.root=root;self.p=defaults();self.layer=0;self.button=0
-        root.title("9BitDo Ultimate 2 | 入力レイヤー設定");root.geometry("960x720");root.minsize(850,600)
-        f=ttk.Frame(root,padding=16);f.pack(fill="both",expand=True)
-        ttk.Label(f,text="9BitDo Ultimate 2 Wireless",font=("TkDefaultFont",20)).pack(anchor="w")
-        ttk.Label(f,text="本体保存には対応する実験版ファームが必要。ファーム書き換え機能はありません。").pack(anchor="w",pady=(4,9))
-        controls=ttk.Frame(f);controls.pack(fill="x")
-        self.tab=tk.StringVar(value=LAYERS[0])
-        for l in LAYERS:ttk.Radiobutton(controls,text=l,variable=self.tab,value=l,command=self.switch).pack(side="left",padx=4)
-        ttk.Button(controls,text="FF14 初期配置",command=lambda:self.preset(False)).pack(side="right")
-        ttk.Button(controls,text="FF14 L3/R3拡張配置",command=lambda:self.preset(True)).pack(side="right",padx=5)
-        body=ttk.Frame(f);body.pack(fill="both",expand=True,pady=10)
-        listings=ttk.Frame(body);listings.pack(side="left",fill="y")
-        self.list=tk.Listbox(listings,width=36,exportselection=False,font=("TkDefaultFont",11));self.list.pack(side="left",fill="y");self.list.bind("<<ListboxSelect>>",self.select)
-        scroll=ttk.Scrollbar(listings,command=self.list.yview);scroll.pack(side="right",fill="y");self.list.configure(yscrollcommand=scroll.set)
-        edit=ttk.Frame(body,padding=(16,0));edit.pack(side="left",fill="both",expand=True)
-        self.title=ttk.Label(edit,text="",font=("TkDefaultFont",16));self.title.pack(anchor="w")
-        self.kind=tk.StringVar();ttk.Label(edit,text="割り当ての種類").pack(anchor="w",pady=(12,2))
-        ttk.Combobox(edit,textvariable=self.kind,values=KINDS,state="readonly").pack(fill="x")
-        ttk.Label(edit,text="Pad: RT, LT / Keyboard: 1, F2 / Sequence: +RT, -RT, +RT").pack(anchor="w",pady=(12,2))
-        self.codes=tk.StringVar();ttk.Entry(edit,textvariable=self.codes).pack(fill="x")
-        ttk.Button(edit,text="入力シーケンスを編集…",command=self.sequence_dialog).pack(anchor="w",pady=6)
-        ttk.Label(edit,text="押下間隔 (ms)  •  シーケンスの最短間隔10ms").pack(anchor="w",pady=(8,2))
-        self.gap=tk.StringVar();ttk.Spinbox(edit,from_=1,to=255,textvariable=self.gap).pack(fill="x")
-        ttk.Label(edit,text="キーボード修飾キー（Keyboard chord用）").pack(anchor="w",pady=(12,2))
-        self.guard=tk.BooleanVar();ttk.Checkbutton(edit,text="シーケンス: XHB誤爆防止",variable=self.guard).pack(anchor="w")
-        self.mods=[tk.BooleanVar() for _ in range(8)];row=ttk.Frame(edit);row.pack(fill="x")
-        for i,n in enumerate(MOD_NAMES):ttk.Checkbutton(row,text=n,variable=self.mods[i]).grid(row=i//4,column=i%4,sticky="w")
-        ttk.Button(edit,text="割り当てを確定",command=self.apply).pack(anchor="e",pady=12)
-        self.info=ttk.Label(edit,text="",wraplength=500,justify="left");self.info.pack(anchor="w")
-        foot=ttk.Frame(f);foot.pack(fill="x");ttk.Button(foot,text="JSONを開く",command=self.load).pack(side="left")
-        ttk.Button(foot,text="JSON保存",command=self.save).pack(side="left",padx=5)
-        ttk.Button(foot,text="バイナリ出力",command=self.export).pack(side="left")
-        ttk.Button(foot,text="入力確認",command=self.monitor).pack(side="left",padx=5)
-        ttk.Button(foot,text="本体保存",command=self.device_save).pack(side="right")
-        ttk.Button(foot,text="本体読込",command=self.device_load).pack(side="right",padx=5)
-        self.refresh()
-    def desc(self,b):
-        k=b["kind"]
-        if k==2:return " → ".join(BUTTONS[c] for c in b["codes"])
-        if k==3:return "+".join([n for i,n in enumerate(MOD_NAMES) if b["mods"]&(1<<i)]+[KEY_NAMES.get(c,str(c)) for c in b["codes"]])
-        if k==SEQ:return " ".join(format_sequence(b["codes"]))+" [保持]"
-        return KINDS[k]
-    def refresh(self):
-        self.list.delete(0,"end")
-        for i,b in enumerate(self.p[self.layer]):self.list.insert("end",f"{BUTTONS[i]:<9} {self.desc(b)}")
-        self.list.selection_set(self.button);self.list.see(self.button);self.load_binding()
-    def switch(self):self.layer=LAYERS.index(self.tab.get());self.refresh()
-    def select(self,_):
-        s=self.list.curselection()
-        if s:self.button=s[0];self.load_binding()
-    def load_binding(self):
-        b=self.p[self.layer][self.button];self.title.config(text=f"{LAYERS[self.layer]} / {BUTTONS[self.button]}");self.kind.set(KINDS[b["kind"]]);self.gap.set(b["gap"])
-        self.codes.set(", ".join(format_sequence(b["codes"]) if b["kind"]==SEQ else [BUTTONS[c] if b["kind"]==2 else KEY_NAMES.get(c,str(c)) for c in b["codes"]]))
-        for i,v in enumerate(self.mods):v.set(bool(b["mods"]&(1<<i)))
-        self.guard.set(b["kind"]==SEQ and bool(b["mods"]&SEQ_GUARD_FACE))
-        self.info.configure(text="FF14: PL=Ctrl、PR=Alt、PL+PR=Shift。ゲーム側でホットバー1〜8のキーを割り当て、ダイレクトチャットをOFF。L3/R3の通常機能が必要なら個別に再割り当て。")
-    def assign(self,b):
-        prev=self.p[self.layer][self.button];self.p[self.layer][self.button]=b
-        try:validate(self.p)
-        except Exception:self.p[self.layer][self.button]=prev;raise
-        self.refresh()
+            b=seq(tokens,self.gap.value(),self.guard.isChecked());self.status.setText(f"{len(b['codes'])} / 16 バイト    ·    有効なシーケンス");self.status.setStyleSheet(f"color:{ACCENT};")
+            self.ok.setEnabled(True)
+        except Exception as e:self.status.setText(str(e));self.status.setStyleSheet("color:#e5a974;");self.ok.setEnabled(False)
     def apply(self):
-        try:
-            k=KINDS.index(self.kind.get());tokens=[x.strip() for x in self.codes.get().split(",") if x.strip()]
-            codes=[BUTTONS.index(x) for x in tokens] if k==2 else [KEYS[x] if x in KEYS else int(x,0) for x in tokens] if k==3 else parse_sequence(tokens) if k==SEQ else []
-            b={"kind":k,"codes":codes,"gap":int(self.gap.get()),"mods":sum(1<<i for i,v in enumerate(self.mods) if v.get()) if k==3 else SEQ_GUARD_FACE if k==SEQ and self.guard.get() else 0}
-            self.assign(b)
-        except Exception as e: messagebox.showerror("割り当てエラー",str(e))
+        try:b=seq(self.tokens(),self.gap.value(),self.guard.isChecked());self.on_accept(b);self.accept()
+        except Exception as e:show_error(self,"シーケンス",e)
+
+class App(QMainWindow):
+    def __init__(self):
+        super().__init__();self.setWindowTitle("9BitDo Studio | Ultimate 2 Wireless");self.resize(1250,800);self.setMinimumSize(990,625)
+        self.p=ff14_preset();self.profile_name="FF14 · 72枠";self.layer=0;self.button=BUTTONS.index("R3");self.view="front";self.loading=False;self.dirty=False;self.modified=False
+        root=QWidget();self.setCentralWidget(root);outer=QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
+        header=QFrame();header.setObjectName("header");h=row(13);header.setLayout(h);h.setContentsMargins(22,14,22,14)
+        mark=label("9B");mark.setAlignment(Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(46,46);mark.setStyleSheet(f"background:{ACCENT};color:#102926;border-radius:11px;font-size:21px;font-weight:800;");h.addWidget(mark)
+        brand=QVBoxLayout();brand.setSpacing(2);brand.addWidget(label("9BitDo Studio","title"));brand.addWidget(label("ULTIMATE 2 WIRELESS  ·  CONFIGURATION","overline"));h.addLayout(brand)
+        h.addStretch();self.connection=label("●  OFFLINE / 本体未確認","offline");h.addWidget(self.connection)
+        h.addWidget(button("本体から読込",self.device_load));h.addWidget(button("本体へ保存",self.device_save,"primary"));outer.addWidget(header)
+        work=QWidget();wl=QVBoxLayout(work);wl.setContentsMargins(19,16,19,15);wl.setSpacing(12);outer.addWidget(work,1)
+        toolbar=row(10);profilebox,pl=card(margin=10,space=1);pl.addWidget(label("ACTIVE PROFILE","overline"));self.profile_title=label(self.profile_name,"section");pl.addWidget(self.profile_title);toolbar.addWidget(profilebox,1)
+        preset=select_combo([("FF14 · 初期配置（72枠）",0),("FF14 · L3/R3拡張（72枠）",1),("標準パッド",2)])
+        self.preset_combo=preset;toolbar.addWidget(preset,0);toolbar.addWidget(button("プリセット適用",self.preset));toolbar.addWidget(button("入力確認",self.monitor));wl.addLayout(toolbar)
+        layers=row(8);layers.addWidget(label("入力レイヤー","section"));self.layer_buttons=[]
+        group=QButtonGroup(self);group.setExclusive(True)
+        for i,(name,desc) in enumerate((("Normal","基本"),("PL","Ctrl"),("PR","Alt"),("PL+PR","Shift"))):
+            b=button(f"{name}    {desc}",lambda _,n=i:self.set_layer(n),"segment",True);group.addButton(b);self.layer_buttons.append(b);layers.addWidget(b)
+        layers.addStretch();self.layer_caption=label("","subtitle");layers.addWidget(self.layer_caption);wl.addLayout(layers)
+        main=row(12);wl.addLayout(main,1)
+        # Mapping list
+        left,ll=card(margin=11,space=8);left.setMinimumWidth(195);left.setMaximumWidth(232)
+        ll.addWidget(label("ボタンマップ","section"));self.list_count=label("22 ボタン","subtitle");ll.addWidget(self.list_count)
+        self.list=QListWidget();self.list.setItemDelegate(MappingDelegate(self.list));self.list.setMouseTracking(True);self.list.setSpacing(1)
+        self.list.currentRowChanged.connect(self.select_row);ll.addWidget(self.list,1)
+        ll.addWidget(label("Home / ■ は本体機能を維持","subtitle",True));main.addWidget(left,0)
+        # Controller stage
+        stage,sl=card(margin=15,space=10);stage.setMinimumWidth(390)
+        top=row();headline=QVBoxLayout();headline.setSpacing(2);headline.addWidget(label("コントローラー","section"));headline.addWidget(label("ボタンをクリックして割り当てを編集","subtitle"));top.addLayout(headline,1)
+        self.front=button("前面",lambda:self.set_view("front"),"segment",True);self.back=button("背面",lambda:self.set_view("back"),"segment",True)
+        top.addWidget(self.front);top.addWidget(self.back);sl.addLayout(top)
+        diagram_panel,dl=card("inset",6,0);self.diagram=ControllerDiagram();self.diagram.selected.connect(lambda n:self.select_button(BUTTONS.index(n)));dl.addWidget(self.diagram,1)
+        sl.addWidget(diagram_panel,1)
+        legend=row();legend.addWidget(label("●  カスタム割り当て","subtitle"));legend.itemAt(0).widget().setStyleSheet(f"color:{ACCENT};")
+        legend.addWidget(label("  ○ 標準 / 継承","subtitle"));legend.addStretch();legend.addWidget(label("DIRECT MAPPING","overline"));sl.addLayout(legend)
+        summary,sm=card("inset",12,8);self.summary_panel=summary;r=row();col=QVBoxLayout();col.setSpacing(2);col.addWidget(label("現在のプリセット","overline"));self.stage_title=label("FF14 ホットバー","section");col.addWidget(self.stage_title);r.addLayout(col,1)
+        self.slot_count=label("72","big");r.addWidget(self.slot_count);r.addWidget(label("最大枠","subtitle"),0,Qt.AlignmentFlag.AlignBottom);sm.addLayout(r)
+        self.stage_desc=label("XHB ＋ WXHB ＋ 背面レイヤーで、セット切替を減らす。","subtitle",True);sm.addWidget(self.stage_desc);sl.addWidget(summary)
+        main.addWidget(stage,1)
+        # Right inspector, scrollable
+        side,rl=card(margin=14,space=9);side.setMinimumWidth(330);side.setMaximumWidth(370)
+        itop=row();self.selected_badge=label("R3","badge");itop.addWidget(self.selected_badge);self.inspector_title=label("割り当て設定","section");itop.addWidget(self.inspector_title);itop.addStretch();rl.addLayout(itop)
+        self.inspector_sub=label("Normal | 入力シーケンス","subtitle",True);rl.addWidget(self.inspector_sub)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content=QWidget();content.setObjectName("formContent");form=QVBoxLayout(content);form.setContentsMargins(0,0,3,0);form.setSpacing(9)
+        current,cl=card("inset",11,4);cl.addWidget(label("現在の出力","overline"));self.current_output=label("","section",True);cl.addWidget(self.current_output);form.addWidget(current)
+        form.addWidget(label("割り当ての種類","subtitle"));self.kind=select_combo([(name,i) for i,name in enumerate(KIND_LABELS)]);form.addWidget(self.kind)
+        self.input_label=label("出力するボタン / キー","subtitle");form.addWidget(self.input_label)
+        self.codes=QLineEdit();self.codes.setMinimumHeight(34);self.codes.setPlaceholderText("RT, LT");form.addWidget(self.codes)
+        self.sequence_edit=button("タイムラインを編集  →",self.sequence_dialog,"primary");form.addWidget(self.sequence_edit)
+        self.gap_label=label("入力の間隔","subtitle");form.addWidget(self.gap_label);self.gap=Spin();self.gap.setRange(0,255);self.gap.setSuffix(" ms");form.addWidget(self.gap)
+        self.mods_wrap=QWidget();ml=QVBoxLayout(self.mods_wrap);ml.setContentsMargins(0,0,0,0);ml.setSpacing(6);ml.addWidget(label("修飾キー","subtitle"));grid=QGridLayout();self.mods=[]
+        for i,n in enumerate(MOD_NAMES):
+            w=Check(n);w.toggled.connect(self.changed);self.mods.append(w);grid.addWidget(w,i//2,i%2)
+        ml.addLayout(grid);form.addWidget(self.mods_wrap)
+        self.guard=Check("XHB切替時の誤爆防止");self.guard.setToolTip("切替完了前のABXY/十字入力を取り消します");form.addWidget(self.guard)
+        self.help=label("","subtitle",True);form.addWidget(self.help);form.addStretch()
+        scroll.setWidget(content);rl.addWidget(scroll,1)
+        footer=row();footer.addWidget(button("標準に戻す",self.reset_binding,"ghost"));footer.addStretch();self.apply_button=button("適用する",self.apply,"primary");footer.addWidget(self.apply_button);rl.addLayout(footer)
+        main.addWidget(side,0)
+        self.kind.currentIndexChanged.connect(self.kind_changed);self.codes.textChanged.connect(self.changed);self.gap.valueChanged.connect(self.changed);self.guard.toggled.connect(self.changed)
+        foot=QFrame();foot.setObjectName("footer");f=row(10);f.setContentsMargins(19,10,19,10);foot.setLayout(f)
+        f.addWidget(label("プロファイル","section"));f.addWidget(button("開く",self.load));f.addWidget(button("JSON保存",self.save));f.addWidget(button("バイナリ出力",self.export));f.addStretch()
+        self.status=label("開発版  ·  本体書き込みは未検証","offline");f.addWidget(self.status);outer.addWidget(foot)
+        self.refresh()
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"summary_panel"):self.summary_panel.setVisible(self.height()>=730)
+    def set_view(self,v):
+        self.view=v;self.front.setChecked(v=="front");self.back.setChecked(v=="back");self.update_diagram()
+    def update_diagram(self):self.diagram.set_state(self.view,BUTTONS[self.button],{BUTTONS[i]:x["kind"] for i,x in enumerate(self.p[self.layer])})
+    def changed(self,*_):
+        if not self.loading:self.dirty=True;self.apply_button.setText("変更を適用")
+    def status_text(self,text):self.status.setText(text)
+    def check_draft(self):
+        if not self.dirty:return True
+        res=QMessageBox.question(self,"未適用の割り当て","編集中の割り当てを適用しますか？",QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No|QMessageBox.StandardButton.Cancel)
+        if res==QMessageBox.StandardButton.Cancel:return False
+        if res==QMessageBox.StandardButton.Yes:return self.apply()
+        self.dirty=False;return True
+    def set_layer(self,l):
+        if self.layer==l:self.layer_buttons[l].setChecked(True);return
+        if not self.check_draft():
+            self.layer_buttons[self.layer].setChecked(True);return
+        self.layer=l;self.refresh()
+    def select_row(self,i):
+        if not self.loading and i>=0:self.select_button(i)
+    def select_button(self,i):
+        if i==self.button:return
+        if not self.check_draft():
+            self.list.blockSignals(True);self.list.setCurrentRow(self.button);self.list.blockSignals(False);return
+        self.button=i
+        if BUTTONS[i] in ("PL","PR"):self.view="back"
+        elif BUTTONS[i] not in ("LT","RT","LB","RB","L4","R4"):self.view="front"
+        self.refresh()
+    def refresh(self):
+        self.loading=True;self.list.blockSignals(True);self.list.clear()
+        for i,b in enumerate(self.p[self.layer]):
+            d=describe(b)
+            if i in (12,13):d="本体専用"
+            it=QListWidgetItem();it.setData(Qt.ItemDataRole.UserRole,(BUTTONS[i],d,b["kind"]));it.setText(f"{BUTTONS[i]} · {d}");self.list.addItem(it)
+        self.list.setCurrentRow(self.button);self.list.scrollToItem(self.list.item(self.button));self.list.blockSignals(False)
+        self.layer_buttons[self.layer].setChecked(True)
+        self.layer_caption.setText(("通常操作","PL を保持","PR を保持","PL + PR を保持")[self.layer])
+        self.list_count.setText(f"22 ボタン  ·  {sum(b['kind'] in (3,4,5,6) for b in self.p[self.layer])} カスタム")
+        self.profile_title.setText(self.profile_name+("  •" if self.modified else ""))
+        self.front.setChecked(self.view=="front");self.back.setChecked(self.view=="back");self.update_diagram()
+        self.slot_count.setText("72" if self.profile_name.startswith("FF14") else "—")
+        self.stage_title.setText("FF14 ホットバー" if self.profile_name.startswith("FF14") else "カスタムプロファイル")
+        self.stage_desc.setText("XHB ＋ WXHB ＋ 背面レイヤー。個別変更後はゲーム側の設定と合わせて確認。" if self.profile_name.startswith("FF14") else "ゲームパッド・キーボード・レイヤーを組み合わせる。")
+        self.load_binding();self.loading=False
+    def load_binding(self):
+        self.loading=True;b=self.p[self.layer][self.button];n=BUTTONS[self.button]
+        self.selected_badge.setText(n);self.inspector_title.setText(NAMES.get(n,"割り当て設定"));self.inspector_sub.setText(f"{LAYERS[self.layer]}   /   {KIND_LABELS[b['kind']]}")
+        self.current_output.setText("本体機能を維持" if n in ("Home","Square") else describe(b))
+        self.kind.setCurrentIndex(b["kind"]);self.codes.setText(export_text(b));self.gap.setValue(b["gap"])
+        self.guard.setChecked(b["kind"]==SEQ and bool(b["mods"]&SEQ_GUARD_FACE))
+        for i,m in enumerate(self.mods):m.setChecked(b["kind"]==3 and bool(b["mods"]&(1<<i)))
+        self.set_controls(b["kind"]);self.dirty=False;self.apply_button.setText("適用する");self.loading=False
+    def set_controls(self,k):
+        reserved=self.button in (12,13)
+        self.kind.setEnabled(not reserved);self.apply_button.setEnabled(not reserved)
+        for w in (self.input_label,self.codes):w.setVisible(k in (2,3,SEQ) and not reserved)
+        self.sequence_edit.setVisible(k==SEQ and not reserved);self.gap_label.setVisible(k in (2,SEQ) and not reserved);self.gap.setVisible(k in (2,SEQ) and not reserved)
+        self.mods_wrap.setVisible(k==3 and not reserved);self.guard.setVisible(k==SEQ and not reserved)
+        self.input_label.setText("シーケンス（詳細はタイムライン）" if k==SEQ else "出力するキー / ボタン")
+        self.codes.setPlaceholderText("+RT, -RT, +RT" if k==SEQ else "1, F2" if k==3 else "RT, LT")
+        self.help.setText("電源・本体登録は標準機能のままです。" if reserved else "物理ボタンを離すまで最後の入力を保持。途中で離すとキャンセルされます。" if k==SEQ else "押している間だけPCキーを送信。通常パッド入力は抑制されます。" if k==3 else "このボタンを押している間だけ対象レイヤーを使用します。" if k in (4,5) else "指定した順番でボタンを押し、物理ボタンを離すまで保持。" if k==2 else "通常レイヤーの設定を継承します。" if k==0 else "このボタンの出力を抑制します。")
+    def kind_changed(self,_):
+        k=self.kind.currentData()
+        if self.loading:return
+        self.loading=True
+        self.codes.setText("+RT, -RT, +RT" if k==SEQ else BUTTONS[self.button] if k==2 and self.button in PAD else "A" if k==2 else "1" if k==3 else "")
+        self.gap.setValue(35);self.guard.setChecked(False)
+        for m in self.mods:m.setChecked(False)
+        self.set_controls(k);self.loading=False;self.changed()
+    def draft(self):
+        k=self.kind.currentData();tokens=[x.strip() for x in self.codes.text().split(",") if x.strip()]
+        codes=[BUTTONS.index(x) for x in tokens] if k==2 else [KEYS[x] if x in KEYS else int(x,0) for x in tokens] if k==3 else parse_sequence(tokens) if k==SEQ else []
+        mods=sum(1<<i for i,m in enumerate(self.mods) if m.isChecked()) if k==3 else SEQ_GUARD_FACE if k==SEQ and self.guard.isChecked() else 0
+        return {"kind":k,"codes":codes,"gap":self.gap.value(),"mods":mods}
+    def assign(self,b):
+        old=self.p[self.layer][self.button];self.p[self.layer][self.button]=b
+        try:validate(self.p)
+        except Exception:self.p[self.layer][self.button]=old;raise
+        if old!=b:self.modified=True
+        self.dirty=False;self.refresh();self.status_text("割り当て適用済み · 本体へは未保存")
+    def apply(self):
+        try:self.assign(self.draft());return True
+        except Exception as e:show_error(self,"割り当てエラー",e);return False
+    def reset_binding(self):
+        if self.button in (12,13):return
+        self.assign(defaults()[self.layer][self.button])
     def sequence_dialog(self):
+        if self.button in (12,13):return
         try:
-            b=self.p[self.layer][self.button];c=b["codes"] if b["kind"]==SEQ else []
-            SequenceDialog(self.root,c,max(10,b["gap"]),self.guard.get(),self.assign)
-        except Exception as e:messagebox.showerror("シーケンス編集",str(e))
-    def preset(self,swap):
-        if messagebox.askyesno("FF14プリセット","現在の編集内容をFF14向け初期配置に置き換えますか？"):
-            self.p=ff14_preset(swap);self.refresh()
+            b=self.draft()
+            c=b["codes"] if b["kind"]==SEQ else [];d=SequenceDialog(self,c,max(10,b["gap"]),self.guard.isChecked(),self.assign);area=self.screen().availableGeometry();d.resize(min(860,area.width()-12),max(d.minimumHeight(),min(710,area.height()-36)));d.exec()
+        except Exception as e:show_error(self,"シーケンス編集",e)
+    def preset(self):
+        if not self.check_draft():return
+        i=self.preset_combo.currentData()
+        if not ask_replace(self,"現在の割り当てをプリセットで置き換えますか？"):return
+        self.p=defaults() if i==2 else ff14_preset(bool(i));self.profile_name="標準パッド" if i==2 else "FF14 · 72枠"+(" / L3・R3拡張" if i==1 else "")
+        self.modified=True;self.layer=0;self.refresh();self.status_text("プリセット適用済み · 本体へは未保存")
     def load(self):
-        if f:=filedialog.askopenfilename(filetypes=[("JSON","*.json")]):
-            try:self.p=validate(json.loads(Path(f).read_text()));self.refresh()
-            except Exception as e:messagebox.showerror("読込エラー",str(e))
+        if not self.check_draft():return
+        f,_=QFileDialog.getOpenFileName(self,"プロファイルを開く","","JSON (*.json)")
+        if f:
+            if self.modified and not ask_replace(self,"未保存のプロファイル変更を破棄して開きますか？"):return
+            try:self.p=validate(json.loads(Path(f).read_text()));self.profile_name=Path(f).stem;self.modified=False;self.refresh()
+            except Exception as e:show_error(self,"プロファイル読込",e)
     def save(self):
-        if f:=filedialog.asksaveasfilename(defaultextension=".json"):Path(f).write_text(json.dumps(self.p,indent=2))
-    def monitor(self):
-        try:
-            from monitor import Monitor
-            Monitor(self.root)
-        except Exception as e:messagebox.showerror("入力確認",str(e))
+        if not self.check_draft():return
+        f,_=QFileDialog.getSaveFileName(self,"プロファイルを保存","9bitdo-profile.json","JSON (*.json)")
+        if f:
+            try:Path(f).write_text(json.dumps(self.p,indent=2));self.modified=False;self.profile_name=Path(f).stem;self.refresh();self.status_text("JSON保存済み")
+            except Exception as e:show_error(self,"JSON保存",e)
+    def export(self):
+        if not self.check_draft():return
+        f,_=QFileDialog.getSaveFileName(self,"プロファイル出力","9bitdo-profile.u2wl","Profile (*.u2wl)")
+        if f:
+            try:Path(f).write_bytes(encode(self.p));self.status_text("バイナリ出力済み")
+            except Exception as e:show_error(self,"出力",e)
     def device_load(self):
+        if not self.check_draft():return
+        if self.modified and not ask_replace(self,"未保存のプロファイル変更を破棄して本体から読み込みますか？"):return
         try:
-            from device import Device
-            d=Device()
-            try:self.p=d.read_profile();self.refresh()
-            finally:d.close()
-        except Exception as e:messagebox.showerror("本体の読込",str(e))
+            def action():
+                from device import Device
+                d=Device()
+                try:return d.read_profile()
+                finally:d.close()
+            self.p=run_device(self,"本体のプロファイルを読み込んでいます…",action)
+            self.profile_name="本体から読み込んだ設定";self.modified=False;self.connection.setText("●  本体設定を確認");self.refresh();self.status_text("本体から読み込み済み")
+        except Exception as e:self.connection.setText("●  OFFLINE / 本体未確認");show_error(self,"本体読込",e)
     def device_save(self):
-        if not messagebox.askyesno("本体保存","実験版です。未使用の純正プロファイル3・マクロ4の領域に保存します。ファームウェアは書き換えません。保存前にバックアップします。続けますか？"):return
-        f=filedialog.asksaveasfilename(defaultextension=".bin",initialfile=f"9bitdo-slot-backup-{datetime.now():%Y%m%d-%H%M%S}.bin")
+        if not self.check_draft():return
+        if not ask_replace(self,"対応する実験版ファームが必要です。未使用の純正プロファイル3・マクロ4の領域に設定を保存します。ファームウェアを書き換えません。保存前にバックアップします。続けますか？"):return
+        f,_=QFileDialog.getSaveFileName(self,"保存先を指定",f"9bitdo-slot-backup-{datetime.now():%Y%m%d-%H%M%S}.bin","Backup (*.bin)")
         if not f:return
         try:
-            from device import Device
-            d=Device()
-            try:d.save(self.p,Path(f))
-            finally:d.close()
-            messagebox.showinfo("本体保存","保存内容を読み直して一致を確認しました。")
-        except Exception as e:messagebox.showerror("本体保存",str(e))
-    def export(self):
-        if f:=filedialog.asksaveasfilename(defaultextension=".u2wl"):Path(f).write_bytes(encode(self.p))
+            payload=decode(encode(self.p))
+            def action():
+                from device import Device
+                d=Device()
+                try:return d.save(payload,Path(f))
+                finally:d.close()
+            run_device(self,"本体へ保存し読み戻して照合しています…",action)
+            self.modified=False;self.refresh()
+            self.connection.setText("●  本体設定を確認");self.status_text("本体設定保存・読戻し一致");QMessageBox.information(self,"本体保存","保存内容を読み直し、一致を確認しました。")
+        except Exception as e:show_error(self,"本体保存",e)
+    def closeEvent(self,event):
+        if self.check_draft() and (not self.modified or ask_replace(self,"未保存のプロファイル変更を破棄して終了しますか？")):event.accept()
+        else:event.ignore()
+    def monitor(self):
+        try:InputMonitor(self).exec()
+        except Exception as e:show_error(self,"入力確認",e)
+
+class InputMonitor(QDialog):
+    def __init__(self,parent):
+        super().__init__(parent)
+        if os.name!="nt":raise RuntimeError("XInput確認はWindows専用です。")
+        from xinput import State,snapshot
+        self.State=State;self.snapshot=snapshot
+        for name in ("xinput1_4","xinput9_1_0"):
+            try:self.dll=C.WinDLL(name);break
+            except OSError:pass
+        else:raise RuntimeError("XInput DLLが見つかりません。")
+        self.get=self.dll.XInputGetState;self.get.argtypes=[C.c_uint32,C.POINTER(State)];self.get.restype=C.c_uint32
+        self.setWindowTitle("入力確認");self.resize(690,520);l=QVBoxLayout(self);l.setContentsMargins(22,22,22,22);l.setSpacing(10)
+        l.addWidget(label("LIVE INPUT MONITOR","overline"));l.addWidget(label("入力の確認","title"));l.addWidget(label("読み取り専用。キーボード入力はこの画面がフォーカス中のみ表示します。","subtitle",True))
+        self.index=select_combo([(str(i),i) for i in range(4)]);self.index.setCurrentIndex(next((i for i in range(4) if self.get(i,C.byref(State()))==0),0));l.addWidget(self.index)
+        r=row();self.lt=QProgressBar();self.rt=QProgressBar()
+        for name,w in (("LT",self.lt),("RT",self.rt)):w.setRange(0,255);w.setFormat(name+" %v");r.addWidget(w)
+        l.addLayout(r);self.pad=label("未接続","section");l.addWidget(self.pad);self.keys=label("Keyboard: —","subtitle");l.addWidget(self.keys)
+        self.held={};self.keyarea=QLineEdit();self.keyarea.setPlaceholderText("ここをクリックしてキーボード入力を確認");self.keyarea.setReadOnly(True);self.keyarea.installEventFilter(self);l.addWidget(self.keyarea)
+        self.log=QListWidget();self.log.setFocusPolicy(Qt.FocusPolicy.NoFocus);l.addWidget(self.log,1)
+        r=row();r.addWidget(button("履歴クリア",self.log.clear));r.addStretch();r.addWidget(button("閉じる",self.reject,"primary"));l.addLayout(r)
+        self.last=None;self.start=time.monotonic();self.timer=QTimer(self);self.timer.timeout.connect(self.poll);self.timer.start(10);self.keyarea.setFocus()
+    def emit(self,s):
+        self.log.addItem(f"{(time.monotonic()-self.start)*1000:8.1f} ms    {s}")
+        if self.log.count()>200:self.log.takeItem(0)
+        self.log.scrollToBottom()
+    def poll(self):
+        s=self.State();err=self.get(self.index.currentData(),C.byref(s))
+        if err:
+            self.lt.setValue(0);self.rt.setValue(0);self.pad.setText("XInput: 未接続")
+            if self.last!="disconnect":self.emit("XInput disconnected");self.last="disconnect"
+        else:
+            g=s.gamepad;held=self.snapshot(g);self.lt.setValue(g.lt);self.rt.setValue(g.rt)
+            self.pad.setText((" + ".join(held) or "Neutral")+f"    LS {g.lx},{g.ly}   RS {g.rx},{g.ry}")
+            if self.last!=held:self.emit("XInput: "+(" + ".join(held) or "neutral"));self.last=held
+    def eventFilter(self,obj,event):
+        if obj is self.keyarea:
+            if event.type()==QEvent.Type.KeyPress:
+                if not event.isAutoRepeat() and event.key() not in self.held:
+                    name=QKeySequence(event.key()).toString() or event.text() or str(event.key())
+                    self.held[event.key()]=name;self.emit("Keyboard + "+name)
+                self.keys.setText("Keyboard: "+(", ".join(self.held.values()) or "—"));return True
+            if event.type()==QEvent.Type.KeyRelease:
+                if not event.isAutoRepeat() and event.key() in self.held:self.emit("Keyboard - "+self.held.pop(event.key()))
+                self.keys.setText("Keyboard: "+(", ".join(self.held.values()) or "—"));return True
+            if event.type()==QEvent.Type.FocusOut:
+                if self.held:self.held.clear();self.keys.setText("Keyboard: フォーカス解除（解放は未確認）")
+        return super().eventFilter(obj,event)
+    def done(self,result):self.timer.stop();super().done(result)
+
+def make_app():
+    q=QApplication.instance() or QApplication(sys.argv[:1]);q.setStyle("Fusion");q.setStyleSheet(STYLE);return q
+def smoke(q):
+    w=App();w.show();q.processEvents()
+    assert w.kind.currentData()==SEQ and w.guard.isChecked() and not any(x.isChecked() for x in w.mods)
+    assert len(w.diagram.hit)>10
+    # Exercise the real controller hotspot instead of only changing the list.
+    from PySide6.QtTest import QTest
+    def click_name(name):
+        q.processEvents();r=next(r for n,r in w.diagram.hit if n==name)
+        s,dx,dy=w.diagram.transform();QTest.mouseClick(w.diagram,Qt.MouseButton.LeftButton,pos=QPoint(round(dx+r.center().x()*s),round(dy+r.center().y()*s)));q.processEvents()
+        assert w.button==BUTTONS.index(name),name
+    click_name("R4");click_name("R3")
+    d=SequenceDialog(w,w.p[0][w.button]["codes"],35,True,w.assign);d.show();q.processEvents()
+    d.replace(["+RT","-RT","+RT"]);d.apply();q.processEvents();assert w.p[0][w.button]==seq(["+RT","-RT","+RT"],guard=True)
+    w.set_layer(1);w.select_button(BUTTONS.index("A"));assert w.kind.currentData()==3 and w.mods[0].isChecked()
+    w.set_layer(0);w.set_view("back");click_name("PL");q.processEvents();assert w.view=="back" and w.kind.currentData()==4
+    assert run_device(w,"テスト",lambda:7)==7
+    assert sequence_state(["+M:LCtrl+LShift","-M:LCtrl"])=="LShift"
+    w.modified=False;w.close();q.processEvents()
+def capture_ui(q,path):
+    out=Path(path);out.mkdir(parents=True,exist_ok=True)
+    w=App();w.resize(1250,800);w.show();q.processEvents();w.grab().save(str(out/"9bitdo-studio-front.png"))
+    w.set_layer(1);w.select_button(BUTTONS.index("A"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-pl.png"))
+    w.set_layer(0);w.select_button(BUTTONS.index("PL"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-back.png"))
+    w.select_button(BUTTONS.index("R3"));d=SequenceDialog(w,w.p[0][w.button]["codes"],35,True,w.assign);d.show();q.processEvents();d.grab().save(str(out/"9bitdo-studio-sequence.png"));d.reject();w.close()
 if __name__=="__main__":
-    import argparse
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--self-test",action="store_true");ap.add_argument("--smoke-ui",action="store_true");a=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--self-test",action="store_true");ap.add_argument("--smoke-ui",action="store_true");ap.add_argument("--capture-ui");a=ap.parse_args()
     if a.self_test:
         for swap in (False,True):
             p=ff14_preset(swap);assert decode(encode(p))==p
         print("9BitDo editor: FF14 presets, sequence codec OK")
-    elif a.smoke_ui:
-        root=tk.Tk()
-        try:
-            app=App(root);root.update()
-            app.p=ff14_preset();app.button=BUTTONS.index("R3");app.refresh()
-            root.update();assert app.kind.get()==KINDS[SEQ] and app.guard.get()
-            d=SequenceDialog(root,app.p[0][app.button]["codes"],35,True,app.assign)
-            root.update();d.replace(["+RT","-RT","+RT"]);d.accept();root.update()
-            assert app.p[0][app.button]==seq(["+RT","-RT","+RT"],guard=True)
-            app.tab.set("PL");app.switch();root.update()
-            assert app.layer==1
-        finally:root.destroy()
     else:
-        root=tk.Tk();App(root);root.mainloop()
+        q=make_app()
+        if a.smoke_ui:smoke(q)
+        elif a.capture_ui:capture_ui(q,a.capture_ui)
+        else:
+            w=App();area=q.primaryScreen().availableGeometry();w.resize(max(w.minimumWidth(),min(1250,area.width()-12)),max(w.minimumHeight(),min(800,area.height()-36)));w.show();sys.exit(q.exec())
