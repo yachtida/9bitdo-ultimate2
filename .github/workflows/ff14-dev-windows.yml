@@ -64,7 +64,7 @@ jobs:
           $cap = Start-Process -FilePath "dist/9bitdo-editor.exe" -ArgumentList "--capture-ui","screenshots" -PassThru
           if (-not $cap.WaitForExit(60000)) { $cap.Kill(); throw "Capture timed out" }
           if ($cap.ExitCode -ne 0) { throw "Capture failed: $($cap.ExitCode)" }
-          if ((Get-ChildItem screenshots/*.png).Count -ne 4) { throw "Expected four screenshots" }
+          if ((Get-ChildItem screenshots/*.png).Count -ne 5) { throw "Expected five screenshots" }
           Copy-Item docs/ff14-input.md dist/READ_ME.md
       - uses: actions/upload-artifact@v4
         with:

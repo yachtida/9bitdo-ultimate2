@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QDialog,QWidget,QFrame,Q
     QFileDialog,QButtonGroup,QProgressBar,QSizePolicy,QProgressDialog)
 from profile import *
 from studio_widgets import *
+from controller_art import ControllerDiagram
 
 KIND_LABELS=("通常レイヤーを継承","無効","ゲームパッド","キーボード","レイヤー PL","レイヤー PR","入力シーケンス")
 NAMES={"Select":"ビュー","Start":"メニュー","Square":"本体登録 ■","Home":"電源 / ホーム"}
@@ -185,9 +186,9 @@ class App(QMainWindow):
         ll.addWidget(label("Home / ■ は本体機能を維持","subtitle",True));main.addWidget(left,0)
         # Controller stage
         stage,sl=card(margin=15,space=10);stage.setMinimumWidth(390)
-        top=row();headline=QVBoxLayout();headline.setSpacing(2);headline.addWidget(label("コントローラー","section"));headline.addWidget(label("ボタンをクリックして割り当てを編集","subtitle"));top.addLayout(headline,1)
-        self.front=button("前面",lambda:self.set_view("front"),"segment",True);self.back=button("背面",lambda:self.set_view("back"),"segment",True)
-        top.addWidget(self.front);top.addWidget(self.back);sl.addLayout(top)
+        top=row();headline=QVBoxLayout();headline.setSpacing(2);headline.addWidget(label("コントローラー","section"));self.view_hint=label("ボタンをクリックして割り当てを編集","subtitle",True);headline.addWidget(self.view_hint);top.addLayout(headline,1)
+        self.front=button("前面",lambda:self.set_view("front"),"segment",True);self.back=button("背面",lambda:self.set_view("back"),"segment",True);self.top=button("上面",lambda:self.set_view("top"),"segment",True)
+        top.addWidget(self.front);top.addWidget(self.back);top.addWidget(self.top);sl.addLayout(top)
         diagram_panel,dl=card("inset",6,0);self.diagram=ControllerDiagram();self.diagram.selected.connect(lambda n:self.select_button(BUTTONS.index(n)));dl.addWidget(self.diagram,1)
         sl.addWidget(diagram_panel,1)
         legend=row();legend.addWidget(label("●  カスタム割り当て","subtitle"));legend.itemAt(0).widget().setStyleSheet(f"color:{ACCENT};")
@@ -226,8 +227,10 @@ class App(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self,"summary_panel"):self.summary_panel.setVisible(self.height()>=730)
     def set_view(self,v):
-        self.view=v;self.front.setChecked(v=="front");self.back.setChecked(v=="back");self.update_diagram()
-    def update_diagram(self):self.diagram.set_state(self.view,BUTTONS[self.button],{BUTTONS[i]:x["kind"] for i,x in enumerate(self.p[self.layer])})
+        self.view=v;self.front.setChecked(v=="front");self.back.setChecked(v=="back");self.top.setChecked(v=="top");self.update_diagram()
+    def update_diagram(self):
+        self.view_hint.setText("ボタンをクリックして割り当てを編集" if self.view=="front" else "背面から見た向き · 物理右側は画面左")
+        self.diagram.set_state(self.view,BUTTONS[self.button],{BUTTONS[i]:x["kind"] for i,x in enumerate(self.p[self.layer])})
     def changed(self,*_):
         if not self.loading:self.dirty=True;self.apply_button.setText("変更を適用")
     def status_text(self,text):self.status.setText(text)
@@ -249,8 +252,10 @@ class App(QMainWindow):
         if not self.check_draft():
             self.list.blockSignals(True);self.list.setCurrentRow(self.button);self.list.blockSignals(False);return
         self.button=i
-        if BUTTONS[i] in ("PL","PR"):self.view="back"
-        elif BUTTONS[i] not in ("LT","RT","LB","RB","L4","R4"):self.view="front"
+        name=BUTTONS[i]
+        if name in ("PL","PR"):self.view="back"
+        elif name in ("LT","RT","LB","RB","L4","R4") and self.view=="front":self.view="top"
+        elif name not in ("LT","RT","LB","RB","L4","R4"):self.view="front"
         self.refresh()
     def refresh(self):
         self.loading=True;self.list.blockSignals(True);self.list.clear()
@@ -263,7 +268,7 @@ class App(QMainWindow):
         self.layer_caption.setText(("通常操作","PL を保持","PR を保持","PL + PR を保持")[self.layer])
         self.list_count.setText(f"22 ボタン  ·  {sum(b['kind'] in (3,4,5,6) for b in self.p[self.layer])} カスタム")
         self.profile_title.setText(self.profile_name+("  •" if self.modified else ""))
-        self.front.setChecked(self.view=="front");self.back.setChecked(self.view=="back");self.update_diagram()
+        self.front.setChecked(self.view=="front");self.back.setChecked(self.view=="back");self.top.setChecked(self.view=="top");self.update_diagram()
         self.slot_count.setText("72" if self.profile_name.startswith("FF14") else "—")
         self.stage_title.setText("FF14 ホットバー" if self.profile_name.startswith("FF14") else "カスタムプロファイル")
         self.stage_desc.setText("XHB ＋ WXHB ＋ 背面レイヤー。個別変更後はゲーム側の設定と合わせて確認。" if self.profile_name.startswith("FF14") else "ゲームパッド・キーボード・レイヤーを組み合わせる。")
@@ -437,11 +442,22 @@ def smoke(q):
         q.processEvents();r=next(r for n,r in w.diagram.hit if n==name)
         s,dx,dy=w.diagram.transform();QTest.mouseClick(w.diagram,Qt.MouseButton.LeftButton,pos=QPoint(round(dx+r.center().x()*s),round(dy+r.center().y()*s)));q.processEvents()
         assert w.button==BUTTONS.index(name),name
-    click_name("R4");click_name("R3")
+    all_names=set()
+    for view,expected in (("front",w.diagram.FRONT),("back",w.diagram.BACK),("top",w.diagram.TOP)):
+        w.set_view(view);q.processEvents();names={n for n,_ in w.diagram.hit}
+        assert names==expected,(view,names,expected);all_names|=names
+        for n,r in w.diagram.hit:
+            s,dx,dy=w.diagram.transform();point=QPoint(round(dx+r.center().x()*s),round(dy+r.center().y()*s))
+            assert w.diagram.name_at(point)==n,(view,n)
+    assert all_names==set(BUTTONS)
+    w.set_view("top");click_name("R4");w.set_view("front");click_name("R3")
     d=SequenceDialog(w,w.p[0][w.button]["codes"],35,True,w.assign);d.show();q.processEvents()
     d.replace(["+RT","-RT","+RT"]);d.apply();q.processEvents();assert w.p[0][w.button]==seq(["+RT","-RT","+RT"],guard=True)
     w.set_layer(1);w.select_button(BUTTONS.index("A"));assert w.kind.currentData()==3 and w.mods[0].isChecked()
     w.set_layer(0);w.set_view("back");click_name("PL");q.processEvents();assert w.view=="back" and w.kind.currentData()==4
+    assert next(r.center().x() for n,r in w.diagram.hit if n=="PL")>300
+    assert next(r.center().x() for n,r in w.diagram.hit if n=="PR")<300
+    w.set_view("top");q.processEvents();assert next(r.center().x() for n,r in w.diagram.hit if n=="R4")<300
     assert run_device(w,"テスト",lambda:7)==7
     assert sequence_state(["+M:LCtrl+LShift","-M:LCtrl"])=="LShift"
     w.modified=False;w.close();q.processEvents()
@@ -450,6 +466,7 @@ def capture_ui(q,path):
     w=App();w.resize(1250,800);w.show();q.processEvents();w.grab().save(str(out/"9bitdo-studio-front.png"))
     w.set_layer(1);w.select_button(BUTTONS.index("A"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-pl.png"))
     w.set_layer(0);w.select_button(BUTTONS.index("PL"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-back.png"))
+    w.set_view("top");w.select_button(BUTTONS.index("R4"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-top.png"))
     w.select_button(BUTTONS.index("R3"));d=SequenceDialog(w,w.p[0][w.button]["codes"],35,True,w.assign);d.show();q.processEvents();d.grab().save(str(out/"9bitdo-studio-sequence.png"));d.reject();w.close()
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--self-test",action="store_true");ap.add_argument("--smoke-ui",action="store_true");ap.add_argument("--capture-ui");a=ap.parse_args()
