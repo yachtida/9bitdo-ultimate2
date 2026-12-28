@@ -91,4 +91,21 @@ def main():
  d=open_hid(hid,unique(hid,BOOT))
  try:check(d,args.target,args.backup)
  finally:d.close()
-if __name__=="__main__":main()
+def interactive():
+ print("9BitDo 事前確認（読み取り専用）\n本体・受信機を一つずつ検査します。ファームの書き込みはしません。")
+ import sys
+ print("1: 本体 v1.10 / 2: 受信機 v1.06")
+ choice=input("番号を選択: ").strip()
+ if choice=="1":
+  input("受信機を外し、本体の電源OFF→LB+RBを押しながらUSB接続してEnter: ");sys.argv += ["controller"]
+ elif choice=="2":
+  input("本体をOFF、USB接続を外し、受信機だけを挿したらEnter: ");sys.argv += ["receiver","--enter-receiver-boot"]
+ else:raise ValueError("1または2を選択してください")
+ try:main();print("\nPASS: 読み取りチェック成功。USBを抜いて通常接続に戻せます。")
+ except BaseException as e:print(f"\nFAIL: {e}\n書き込みはしていません。USBを抜き差ししてください。")
+ input("Enterで終了: ")
+if __name__=="__main__":
+ import sys
+ if len(sys.argv)==1:interactive()
+ else:main()
+

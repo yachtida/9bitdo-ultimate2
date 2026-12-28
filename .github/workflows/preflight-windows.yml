@@ -1,0 +1,21 @@
+name: Windows preflight
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller hidapi
+      - run: python tests/test_preflight.py
+      - run: python -m PyInstaller --clean --onefile --console --name 9bitdo-preflight tools/preflight.py
+      - run: .\dist\9bitdo-preflight.exe --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9bitdo-preflight-windows
+          path: dist/9bitdo-preflight.exe
+          if-no-files-found: error
