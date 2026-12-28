@@ -3,7 +3,8 @@ Only explicit save can write, and only after custom firmware probe + unused
 stock macro slot checks. This module never flashes firmware.
 """
 from __future__ import annotations
-import struct,time,json,zlib
+import struct,time,json,zlib,os,uuid
+from datetime import datetime
 from pathlib import Path
 from profile import encode,decode,validate,defaults,HEADER,RECORD,VERSION,SEQ
 CID=0x9b00
@@ -12,6 +13,20 @@ BASE=0x3000  # fourth macro, physical 0x6b000 verified from v1.10
 AREA=4096
 JOURNAL=1792
 READ_ATTEMPTS=3
+def backup_directory():
+    # Keep recovery copies local to the current OS user, independent of the
+    # download/extraction folder. No network path or portable-app dependency.
+    if os.name=="nt":
+        root=Path(os.environ.get("LOCALAPPDATA") or Path.home()/"AppData"/"Local")
+    else:
+        root=Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local"/"share")
+    return root/"9BitDo Studio"/"backups"
+
+def automatic_backup_path():
+    directory=backup_directory()
+    directory.mkdir(parents=True,exist_ok=True)
+    return directory/f"9bitdo-slot-backup-{datetime.now():%Y%m%d-%H%M%S-%f}-{uuid.uuid4().hex[:8]}.bin"
+
 def crc16(data):
     c=0xffff
     for b in data:
@@ -86,7 +101,7 @@ class Device:
         # Unknown or occupied stock macro data must still refuse to decode.
         if raw==b"\xff"*AREA and not status["valid"]:return defaults()
         return decode_with_journal(raw)
-    def save(self,p,backup:Path):
+    def save(self,p,backup:Path|None=None):
         raw=encode(validate(p))
         stage="保存前の安全確認（書き込みなし）"
         try:
@@ -97,7 +112,14 @@ class Device:
             if previous!=b"\xff"*AREA:
                 try:decode(previous[:HEADER.size+4*22*RECORD.size])
                 except Exception as ex:raise RuntimeError("Reserved slot contains unknown data. No writes.") from ex
-            with backup.open("xb") as f:f.write(previous)
+            stage="保存前の自動バックアップ（書き込みなし）"
+            if backup is None:backup=automatic_backup_path()
+            # Exclusive creation: never overwrite a recovery copy. Ensure the
+            # previous bytes reach disk before sending any erase command.
+            with backup.open("xb") as f:
+                f.write(previous)
+                f.flush()
+                os.fsync(f.fileno())
             stage="書き込み直前の安全確認（書き込みなし）"
             self._guard()
             stage="入力レポート停止（書き込みなし）"
@@ -132,6 +154,7 @@ class Device:
             stage="保存内容一致・本体への反映確認"
             status=self.probe(reload=True)
             if status["busy"]:raise RuntimeError("Saved and verified, but reload requires neutral controller or power cycle.")
+            status["backup_path"]=str(backup)
             return status
         except Exception as ex:
             raise RuntimeError(f"{stage}: {ex}") from ex
@@ -150,4 +173,5 @@ def decode_with_journal(raw):
         try:validate(p)
         except ValueError:p[0][r[4]]=old
     return p
+
 

@@ -1,5 +1,6 @@
 import sys,tempfile,struct
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,"config")
 from device import *
 from profile import defaults,ff14_preset
@@ -38,6 +39,30 @@ with tempfile.TemporaryDirectory() as d:
     assert decode_with_journal(t.mem)==p
     assert t.commands[-1][:2]==(CID,1) and t.reports
     assert t.commands.index((7,1,0))<len(t.commands)-128
+    # A normal save needs no caller-supplied path. Preserve each previous
+    # profile, including a second save in the same second.
+    automatic=Path(d)/"automatic"
+    with patch("device.backup_directory",return_value=automatic):
+        t=Fake();dev=Device(t)
+        first=Path(dev.save(p)["backup_path"])
+        assert first.parent==automatic and first.read_bytes()==b"\xff"*AREA
+        previous=bytes(t.mem)
+        second=Path(dev.save(defaults())["backup_path"])
+        assert second!=first and second.read_bytes()==previous
+        assert first.read_bytes()==b"\xff"*AREA and decode_with_journal(t.mem)==defaults()
+    blocked=Path(d)/"not-a-directory";blocked.write_bytes(b"existing")
+    with patch("device.backup_directory",return_value=blocked):
+        t=Fake()
+        try:Device(t).save(p)
+        except RuntimeError as ex:assert "書き込みなし" in str(ex)
+        else:raise AssertionError()
+        assert not t.writes and blocked.read_bytes()==b"existing"
+    with patch("device.backup_directory",return_value=automatic),patch("device.os.fsync",side_effect=OSError("disk failure")):
+        t=Fake()
+        try:Device(t).save(p)
+        except RuntimeError as ex:assert "書き込みなし" in str(ex)
+        else:raise AssertionError()
+        assert not t.writes
     # Non-custom firmware never reaches write.
     t=Fake(False)
     try:Device(t).save(p,Path(d)/"no.bin")
@@ -96,4 +121,5 @@ with tempfile.TemporaryDirectory() as d:
     else:raise AssertionError()
     assert t.reports and not t.writes
 print("device simulator: capability/slot guard, backup, header-last save, full readback passed")
+
 

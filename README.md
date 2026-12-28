@@ -23,7 +23,7 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_keyboard_rf.c
 gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_raw_bridge.c -o raw-test && ./raw-test
 ```
 Target compilation: `tc32-elf-gcc -std=c99 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -c core/remap.c` (produced 1360 bytes of text; requires firmware memset binding).
-Settings app: Python 3.10+ with PySide6-Essentials 6.8.3 (install with pip). `python config/editor.py` supports JSON/binary export and guarded experimental HID read/write via hidapi. No firmware flashing. The app will refuse stock firmware, active macro slot, unknown slot contents or missing receiver capability.
+Settings app: Python 3.10+ with PySide6-Essentials 6.8.3 (install with pip). `python config/editor.py` supports JSON/binary export and guarded experimental HID read/write via hidapi. No firmware flashing. The app will refuse stock firmware, active macro slot, unknown slot contents or missing receiver capability. Before every explicit device save, the previous 4 KB settings slot is automatically saved to a unique local file under `%LOCALAPPDATA%\9BitDo Studio\backups` (Linux: `$XDG_DATA_HOME/9BitDo Studio/backups`, default `~/.local/share`). No backup-location dialog; any backup failure aborts before erase. Existing backups are never overwritten or silently deleted.
 
 Sources are independently authored except upstream references. No vendor binary or personal config included.
 
@@ -74,3 +74,4 @@ pinned standard-profile candidate from the device's own exact stock app and
 requires a verified local backup, typed confirmation, bounded sector writes,
 header-last erase order and checksum-last commit. A restoration transaction
 cannot change bootloader, pairing, calibration or unrelated app sectors.
+

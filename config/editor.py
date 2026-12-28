@@ -1,7 +1,6 @@
 """9BitDo Studio — offline-first native Qt configuration application.
 Profile codec and guarded device transport are unchanged. Never flashes firmware."""
 import argparse,ctypes as C,json,os,sys,time
-from datetime import datetime
 from pathlib import Path
 from PySide6.QtCore import Qt,QTimer,QSize,QThread,QEventLoop,QEvent,QPoint
 from PySide6.QtGui import QFont,QKeySequence
@@ -172,7 +171,10 @@ class App(QMainWindow):
         mark=label("9B");mark.setAlignment(Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(46,46);mark.setStyleSheet(f"background:{ACCENT};color:#102926;border-radius:11px;font-size:21px;font-weight:800;");h.addWidget(mark)
         brand=QVBoxLayout();brand.setSpacing(2);brand.addWidget(label("9BitDo Studio","title"));brand.addWidget(label("ULTIMATE 2 WIRELESS  ·  CONFIGURATION","overline"));h.addLayout(brand)
         h.addStretch();self.connection=label("●  OFFLINE / 本体未確認","offline");h.addWidget(self.connection)
-        h.addWidget(button("本体から読込",self.device_load));h.addWidget(button("本体へ保存",self.device_save,"primary"));outer.addWidget(header)
+        h.addWidget(button("本体から読込",self.device_load))
+        save_button=button("本体へ保存",self.device_save,"primary")
+        save_button.setToolTip("保存前の設定を自動バックアップし、本体へ保存して読み戻し照合します。")
+        h.addWidget(save_button);outer.addWidget(header)
         work=QWidget();wl=QVBoxLayout(work);wl.setContentsMargins(19,16,19,15);wl.setSpacing(12);outer.addWidget(work,1)
         toolbar=row(10);profilebox,pl=card(margin=10,space=1);pl.addWidget(label("ACTIVE PROFILE","overline"));self.profile_title=label(self.profile_name,"section");pl.addWidget(self.profile_title);toolbar.addWidget(profilebox,1)
         preset=select_combo([("標準パッド",2),("FF14 · 基本配置",0),("FF14 · L3/R3拡張",1)])
@@ -484,19 +486,18 @@ class App(QMainWindow):
         except Exception as e:self.connection.setText("●  OFFLINE / 本体未確認");show_error(self,"本体読込",e)
     def device_save(self):
         if not self.check_draft():return
-        if not ask_replace(self,"対応する実験版ファームが必要です。未使用の純正プロファイル3・マクロ4の領域に設定を保存します。ファームウェアを書き換えません。保存前にバックアップします。続けますか？"):return
-        f,_=QFileDialog.getSaveFileName(self,"保存先を指定",f"9bitdo-slot-backup-{datetime.now():%Y%m%d-%H%M%S}.bin","Backup (*.bin)")
-        if not f:return
         try:
             payload=decode(encode(self.p))
             def action():
                 from device import Device
                 d=Device()
-                try:return d.save(payload,Path(f))
+                try:return d.save(payload)
                 finally:d.close()
-            run_device(self,"本体へ保存し読み戻して照合しています…",action)
+            result=run_device(self,"自動バックアップ・本体保存・読み戻し照合中…",action)
             self.modified=False;self.refresh()
-            self.connection.setText("●  本体設定を確認");self.status_text("本体設定保存・読戻し一致");QMessageBox.information(self,"本体保存","保存内容を読み直し、一致を確認しました。")
+            self.connection.setText("●  本体設定を確認")
+            self.status_text("本体保存済み · 自動バックアップ済み")
+            self.status.setToolTip("保存前のバックアップ: "+result["backup_path"])
         except Exception as e:show_error(self,"本体保存",e)
     def closeEvent(self,event):
         if self.check_draft() and (not self.modified or ask_replace(self,"未保存のプロファイル変更を破棄して終了しますか？")):event.accept()
@@ -627,6 +628,20 @@ def smoke(q):
     assert next(r.center().x() for n,r in w.diagram.hit if n=="PR")<300
     w.set_view("top");q.processEvents();assert next(r.center().x() for n,r in w.diagram.hit if n=="R4")<300
     assert run_device(w,"テスト",lambda:7)==7
+    # Device save should require only the explicit save action, with no
+    # backup picker or success/confirmation dialog. Exercise the UI entrypoint.
+    from unittest.mock import patch
+    class MockDevice:
+        def save(self,payload):
+            assert decode(encode(payload))==payload
+            return {"backup_path":"local-backup.bin"}
+        def close(self):pass
+    w.dirty=False
+    with patch("device.Device",MockDevice),patch.object(QFileDialog,"getSaveFileName",side_effect=AssertionError("unexpected backup picker")),patch.object(QMessageBox,"question",side_effect=AssertionError("unexpected confirmation")),patch.object(QMessageBox,"information",side_effect=AssertionError("unexpected success modal")),patch.object(QMessageBox,"critical",side_effect=AssertionError("unexpected save error")):
+        w.device_save()
+    assert not w.modified and "自動バックアップ済み" in w.status.text()
+    assert "local-backup.bin" in w.status.toolTip()
+
     assert sequence_state(["+M:LCtrl+LShift","-M:LCtrl"])=="LShift"
     w.modified=False;w.close();q.processEvents()
 def capture_ui(q,path):
@@ -653,3 +668,4 @@ if __name__=="__main__":
         elif a.capture_ui:capture_ui(q,a.capture_ui)
         else:
             w=App();area=q.primaryScreen().availableGeometry();w.resize(max(w.minimumWidth(),min(1250,area.width()-12)),max(w.minimumHeight(),min(800,area.height()-36)));w.show();sys.exit(q.exec())
+
