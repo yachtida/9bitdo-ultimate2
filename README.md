@@ -21,6 +21,8 @@ Unofficial custom firmware and a native Windows configuration editor for the **8
 | Host | Windows 10/11 x64, 2.4 GHz XInput mode |
 | Other models / modes | Ultimate 2 Bluetooth, Ultimate 2C, older Ultimate models, other firmware builds, consoles and Bluetooth mode are **not supported by this release**. |
 
+Custom remapping, ordered sequences and keyboard layers are active only over the compatible 2.4 GHz XInput receiver. A normal USB wired connection uses the original controller input/mapping path.
+
 The installers verify exact original firmware hashes, bootloader and update metadata. A matching version number alone is not sufficient. If a device fails inspection, stop; do not force it or use an image from another model.
 
 > **Experimental firmware — use at your own risk.** This is an unofficial independent project, not supported or endorsed by 8BitDo. Flashing may permanently disable the device, affect warranty coverage or leave it unrecoverable. The tools verify backups and restrict writes to known application sectors, but hardware recovery is not guaranteed. No warranty is provided. Do not use on hardware you cannot afford to lose. Follow the terms of the applications where you use the controller.
@@ -34,6 +36,8 @@ Extract the entire ZIP into a local writable folder. No separate compiler, vendo
 ### 1. Inspect both devices (no writes)
 
 Close the official 8BitDo software and any game. Connect the PC to AC power, prevent sleep, and disconnect other controllers.
+
+If you previously assigned L4/R4/PL/PR using the controller's Square button, clear those legacy assignments before installation to avoid overlapping with custom layers. In a normal USB wired connection (receiver unplugged, **not** bootloader mode), hold each previously mapped extra button and press Square once. This clears only that button's previous mapping; it is not a factory reset.
 
 - Run `9bitdo-preflight.exe`. Select 1 for the controller: remove the receiver, turn the controller off, hold LB+RB while connecting USB, then press Enter. Select 2 in a separate run for the receiver: turn off and unplug the controller, connect only the receiver. **Both must report PASS.**
 - Initial inspection applies to the original firmware. Already-patched devices should use the corresponding qualification tool's read-only inspection instead, with their existing recovery backups.
@@ -63,6 +67,7 @@ The optional `samples/` folder contains importable JSON profiles. Standard gamep
 - **Do not delete** `9bitdo-recovery` (original app images, transaction files). Settings backups created by the editor are separate, in `%LOCALAPPDATA%\9BitDo Studio\backups`.
 - Restore only using the matching qualification tool and its verified original backup. For the controller, enter bootloader mode as above, select **3**, and confirm `RESTORE CONTROLLER`. For the receiver, connect only the receiver, select **3**, and confirm `RESTORE RECEIVER`. Verify ordinary wireless operation after restoring both.
 - If a flash fails, **do not blindly retry or force update**. Maintain the indicated connection, preserve the exact error and backups, and consult the detailed recovery instructions. Recovery may be impossible.
+- If an extra button still performs its old Square-button mapping in addition to a custom layer, unplug the receiver, connect the controller normally via USB, hold that extra button and press Square once, then reconnect via 2.4 GHz. This workaround was confirmed on hardware; no firmware reflash is needed.
 - If the editor reports invalid or unknown profile data, stop saving. Use the read-only slot inspector to produce a local diagnostic. It does not write to the device. Do not share your original firmware backups publicly.
 - [Receiver details](docs/receiver-qualification.md) · [Controller details](docs/controller-qualification.md) · [Developer notes](docs/development.md)
 
