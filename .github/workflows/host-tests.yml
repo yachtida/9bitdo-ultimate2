@@ -1,0 +1,17 @@
+name: Host tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: C input engine
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined core/remap.c tests/test_remap.c -o remap-test
+          ./remap-test
+      - name: Profile codec and editor syntax
+        run: |
+          python3 tests/test_profile.py
+          python3 -m py_compile config/profile.py config/editor.py

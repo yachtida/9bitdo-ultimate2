@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.o
+*.bin
+*.dat
+*.exe
+*.zip
+stock/
+backups/
+toolchain/
+build/
+remap-test
+*.u2wl

@@ -1,0 +1,31 @@
+#ifndef U2W_REMAP_H
+#define U2W_REMAP_H
+#include <stdint.h>
+#include <stdbool.h>
+
+enum { U2W_BUTTONS=22, U2W_LAYERS=4, U2W_CHORD_MAX=16 };
+enum U2W_Button { A,B,X,Y,LB,RB,LT,RT,L3,R3,SELECT,START,STAR,HOME,UP,DOWN,LEFT,RIGHT,PL,PR,L4,R4 };
+enum U2W_Kind { INHERIT, DISABLED, PAD_CHORD, KEY_CHORD, LAYER_PL, LAYER_PR };
+/* Logical indices, independent of vendor raw matrix and wire representations. */
+typedef struct { uint8_t kind, length, gap_ms, modifiers; uint8_t code[U2W_CHORD_MAX]; } Binding;
+typedef struct { Binding map[U2W_LAYERS][U2W_BUTTONS]; } Profile;
+typedef struct { uint32_t pad; uint8_t modifiers, keys[6]; } Output;
+typedef struct {
+  uint32_t prev, active, inhibited;
+  uint8_t layer_for[U2W_BUTTONS], count[U2W_BUTTONS];
+  uint32_t next_ms[U2W_BUTTONS];
+  uint8_t armed[U2W_BUTTONS];
+} Engine;
+void profile_init(Profile *p);
+bool profile_valid(const Profile *p);
+void engine_reset(Engine *e);
+void engine_tick(Engine *e, const Profile *p, uint32_t physical, uint32_t now_ms, bool previous_report_delivered, Output *out);
+/* Registration input: press-edge history is maintained separately from final held mask.
+ * On Square/Map confirmation capture only the currently held sources other than destination.
+ * Values pressed in same scan have no knowable order; reject ambiguous chord rather than invent order.
+ */
+typedef struct { uint32_t previous, held, ambiguous; uint8_t order[U2W_BUTTONS],len; } Capture;
+void capture_reset(Capture *c);
+void capture_update(Capture *c, uint32_t physical);
+bool capture_binding(const Capture *c,uint8_t dest,uint8_t gap,Binding *out);
+#endif
