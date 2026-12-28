@@ -1,5 +1,6 @@
 """Offline configuration UI. No device connection, flashing or live key injection."""
 import json,tkinter as tk
+from datetime import datetime
 from tkinter import ttk,filedialog,messagebox
 from pathlib import Path
 from profile import *
@@ -11,7 +12,7 @@ class App:
         root.title("U2W Lab | オフライン設定");root.geometry("870x580")
         f=ttk.Frame(root,padding=16);f.pack(fill="both",expand=True)
         ttk.Label(f,text="Ultimate 2 Wireless   •   入力レイヤー設定",font=("TkDefaultFont",19)).pack(anchor="w")
-        ttk.Label(f,text="開発用プレビュー：本体への書き込みはまだ行いません。").pack(anchor="w",pady=(4,12))
+        ttk.Label(f,text="実験版：書き込みは両カスタムFWと未使用の予約領域が必要です。").pack(anchor="w",pady=(4,12))
         controls=ttk.Frame(f);controls.pack(fill="x")
         self.tab=tk.StringVar(value=LAYERS[0])
         for l in LAYERS:ttk.Radiobutton(controls,text=l,variable=self.tab,value=l,command=self.switch).pack(side="left",padx=4)
@@ -31,7 +32,9 @@ class App:
         ttk.Button(edit,text="割り当てを確定",command=self.apply).pack(anchor="e",pady=16)
         foot=ttk.Frame(f);foot.pack(fill="x");ttk.Button(foot,text="JSONを開く",command=self.load).pack(side="left")
         ttk.Button(foot,text="JSON保存",command=self.save).pack(side="left",padx=5)
-        ttk.Button(foot,text="バイナリを書き出す (開発用)",command=self.export).pack(side="right")
+        ttk.Button(foot,text="バイナリ出力",command=self.export).pack(side="left")
+        ttk.Button(foot,text="本体保存",command=self.device_save).pack(side="right")
+        ttk.Button(foot,text="本体読込",command=self.device_load).pack(side="right",padx=5)
         self.refresh()
     def desc(self,b):
         k=b["kind"];return " → ".join(BUTTONS[c] for c in b["codes"]) if k==2 else "+".join(KEY_NAMES.get(c,str(c)) for c in b["codes"]) if k==3 else KINDS[k]
@@ -63,6 +66,24 @@ class App:
             except Exception as e:messagebox.showerror("読込エラー",str(e))
     def save(self):
         if f:=filedialog.asksaveasfilename(defaultextension=".json"):Path(f).write_text(json.dumps(self.p,indent=2))
+    def device_load(self):
+        try:
+            from device import Device
+            d=Device()
+            try:self.p=d.read_profile();self.refresh()
+            finally:d.close()
+        except Exception as e:messagebox.showerror("本体の読込",str(e))
+    def device_save(self):
+        if not messagebox.askyesno("本体保存","実験版です。未使用の純正プロファイル3・マクロ4の領域に保存します。ファームウェアは書き換えません。保存前にバックアップします。続けますか？"):return
+        f=filedialog.asksaveasfilename(defaultextension=".bin",initialfile=f"9bitdo-slot-backup-{datetime.now():%Y%m%d-%H%M%S}.bin")
+        if not f:return
+        try:
+            from device import Device
+            d=Device()
+            try:d.save(self.p,Path(f))
+            finally:d.close()
+            messagebox.showinfo("本体保存","保存内容を読み直して一致を確認しました。")
+        except Exception as e:messagebox.showerror("本体保存",str(e))
     def export(self):
         if f:=filedialog.asksaveasfilename(defaultextension=".u2wl"):Path(f).write_bytes(encode(self.p))
 if __name__=="__main__":

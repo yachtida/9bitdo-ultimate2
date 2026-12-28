@@ -1,5 +1,5 @@
 .section .hook_stack, "a"
-.long 0x00847e40
+.long 0x00847c00
 .section .hook_scan, "ax"
 tjl custom_scan_stub
 .section .hook_report, "ax"
@@ -10,6 +10,12 @@ tjl custom_queue
 tjl custom_ring_head
 .section .hook_send, "ax"
 tjl custom_rf_send
+.section .hook_config_rf, "ax"
+tjl custom_config_dispatch
+.section .hook_init, "ax"
+tjl custom_24g_init
+.section .hook_config_usb, "ax"
+tjl custom_config_dispatch
 .section .hook_ack, "ax"
 tjl custom_rf_ack
 .section .text.stubs, "ax"

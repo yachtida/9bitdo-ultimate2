@@ -15,9 +15,14 @@ typedef struct {
   uint8_t layer_for[U2W_BUTTONS], count[U2W_BUTTONS];
   uint32_t next_ms[U2W_BUTTONS];
   uint8_t armed[U2W_BUTTONS];
+  Binding selected[U2W_BUTTONS]; /* resolved once at press edge */
+  uint8_t layer_kind[U2W_BUTTONS-PL], initialized;
 } Engine;
 void profile_init(Profile *p);
+bool binding_valid(const Binding *b,uint8_t layer,uint8_t button);
 bool profile_valid(const Profile *p);
+typedef void (*BindingLookup)(void *ctx,uint8_t layer,uint8_t button,Binding *out);
+void engine_tick_lookup(Engine *e,BindingLookup lookup,void *ctx,uint32_t physical,uint32_t now_ms,bool previous_report_delivered,Output *out);
 void engine_reset(Engine *e);
 void engine_tick(Engine *e, const Profile *p, uint32_t physical, uint32_t now_ms, bool previous_report_delivered, Output *out);
 /* Registration input: press-edge history is maintained separately from final held mask.

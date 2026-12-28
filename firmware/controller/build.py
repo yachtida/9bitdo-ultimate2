@@ -10,6 +10,9 @@ from profile import decode,validate
 SHA="43d8cd222586f8a118d867cb60b0711dee504aed1354d548958d0e985dac30e7"
 HOOKS={
  "hook_ring":(0x2ee,bytes.fromhex("01907398")),
+ "hook_config_rf":(0xb96,bytes.fromhex("1190f998")),
+ "hook_config_usb":(0xd034,bytes.fromhex("ff97aa9e")),
+ "hook_init":(0x89ec,bytes.fromhex("0290d29a")),
  "hook_stack":(0xd4,bytes.fromhex("00808400")),
  "hook_scan":(0x622,bytes.fromhex("2c5080a3")),
  "hook_report":(0x6ae,bytes.fromhex("330e3758")),
@@ -17,7 +20,7 @@ HOOKS={
  "hook_send":(0x372,bytes.fromhex("0090659d")),
  "hook_ack":(0xcae,bytes.fromhex("0f90f998")),
 }
-SYMS={"stock_rf_ring_head":0x13d8,"stock_rf_tx":0x1360,"stock_rf_stick_send":0xe40,"stock_rf_stick_build":0xde8,"stock_rf_start":0xdb0,"stock_rf_set_link":0xfea4}
+SYMS={"stock_24g_init":0xff94,"stock_config_dispatch":0x11d8c,"stock_config_usb_send":0x10f68,"stock_config_rf_send":0x143c,"stock_flash_write":0xe8f4,"stock_rf_ring_head":0x13d8,"stock_rf_tx":0x1360,"stock_rf_stick_send":0xe40,"stock_rf_stick_build":0xde8,"stock_rf_start":0xdb0,"stock_rf_set_link":0xfea4}
 def digest(b):return hashlib.sha256(b).hexdigest()
 def load_stock(p):
     b=p.read_bytes()
@@ -45,11 +48,11 @@ def main():
         d=Path(tmp);gcc=tool("gcc");ld=tool("ld");oc=tool("objcopy")
         (d/"profile.c").write_text(gen_profile(p))
         flags=["-std=gnu99","-Os","-Wall","-Werror","-ffreestanding","-fno-builtin","-fno-jump-tables","-I",ROOT/"core"]
-        for src,obj in [(HERE/"keyboard_tx.c","tx"),(ROOT/"core/remap.c","remap"),(d/"profile.c","profile")]:
+        for src,obj in [(HERE/"keyboard_tx.c","tx"),(ROOT/"core/remap.c","remap"),(HERE/"store.c","store"),(d/"profile.c","profile")]:
             run(gcc,*flags,"-c",src,"-o",d/(obj+".o"))
         run(gcc,"-x","assembler-with-cpp","-c",HERE/"hooks.s","-o",d/"hooks.o")
         libgcc=subprocess.check_output([gcc,"-print-libgcc-file-name"],text=True).strip()
-        run(ld,"-N","-T",HERE/"link.ld","--no-check-sections",*[x for n,v in SYMS.items() for x in ("--defsym",f"{n}={v:#x}")],*[d/(n+".o") for n in ("tx","remap","profile","hooks")],libgcc,"-o",d/"patch.elf")
+        run(ld,"-N","-T",HERE/"link.ld","--no-check-sections",*[x for n,v in SYMS.items() for x in ("--defsym",f"{n}={v:#x}")],*[d/(n+".o") for n in ("tx","remap","store","profile","hooks")],libgcc,"-o",d/"patch.elf")
         def sec(name):
             f=d/(name+".bin");run(oc,"-O","binary","-j","."+name,d/"patch.elf",f);return f.read_bytes()
         hooks={n:sec(n) for n in HOOKS};cave=sec("cave")
