@@ -26,7 +26,7 @@ class Fake:
         if self.corrupt==addr:self.flash[addr]^=1
         self.log("program",addr)
     def untouched(self):
-        boundaries=[0,HOOK_SECTOR,HOOK_SECTOR+SECTOR,CHECK_SECTOR,CHECK_SECTOR+SECTOR,len(self.flash)]
+        boundaries=[0,HOOK_SECTOR,HOOK_SECTOR+SECTOR,VENDOR_SECTOR,VENDOR_SECTOR+SECTOR,CHECK_SECTOR,CHECK_SECTOR+SECTOR,len(self.flash)]
         for a,b in zip(boundaries[::2],boundaries[1::2]):assert self.initial[a:b]==self.flash[a:b]
 
 def quiet(fn,*args):
@@ -35,12 +35,12 @@ def quiet(fn,*args):
 # Synthetic data only, never vendor firmware in CI.
 stock=bytes((i*29+91)%251 for i in range(ERASE_END-APP))
 patch=bytearray(stock)
-for addr in (HOOK_SECTOR+0x2c4,HOOK_SECTOR+0xcc2,CHECK_SECTOR+0xd74,CHECK_SECTOR+0xe00):
+for addr in (HOOK_SECTOR+0x2c4,HOOK_SECTOR+0xcc2,VENDOR_SECTOR+0x31a,CHECK_SECTOR+0xd74,CHECK_SECTOR+0xe00):
     off=addr-APP;patch[off:off+4]=b"\x13\x37\x42\x69"
 patch=bytes(patch)
 assert dirty_sectors(stock,patch)==list(ALLOWED_SECTORS)
 assert state(stock,stock,patch)=="STOCK" and state(patch,stock,patch)=="PATCHED"
-f=Fake(stock);assert quiet(write_application,f,stock,patch)==[CHECK_SECTOR,HOOK_SECTOR]
+f=Fake(stock);assert quiet(write_application,f,stock,patch)==[CHECK_SECTOR,HOOK_SECTOR,VENDOR_SECTOR]
 assert f.mutations[0]==("erase",CHECK_SECTOR)
 assert f.mutations[-1]==("program",CHECKSUM//WRITE_CHUNK*WRITE_CHUNK)
 assert f.read(APP,len(patch))==patch;f.untouched()

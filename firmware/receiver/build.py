@@ -5,7 +5,7 @@ from pathlib import Path
 import argparse, hashlib, json, os, shutil, struct, subprocess, tempfile, zlib
 HERE=Path(__file__).resolve().parent
 SHA="e5bc101ea9b9f1c970a7fbffe4a92261400ad49cbdb58d4190d08a6fd404b3fe"
-HOOKS={"hook_rx":(0x12c4,bytes.fromhex("ff97ce9c")),"hook_poll":(0x1cc2,bytes.fromhex("ff97599f"))}
+HOOKS={"hook_rx":(0x12c4,bytes.fromhex("ff97ce9c")),"hook_poll":(0x1cc2,bytes.fromhex("ff97599f")),"hook_vendor":(0x731a,bytes.fromhex("13ab03c1"))}
 def digest(b):return hashlib.sha256(b).hexdigest()
 def stock(path):
     b=path.read_bytes()
@@ -47,5 +47,5 @@ def main():
         h={n:section(n) for n in HOOKS};tail=section("tail");patched=apply(b,h,tail)
         manifest={"format":"9bitdo-receiver-experimental-v1","status":"UNTESTED_DO_NOT_FLASH","base_sha256":SHA,"hooks":{n:{"offset":HOOKS[n][0],"replacement":v.hex()} for n,v in h.items()},"tail_address":0xee00,"tail":tail.hex(),"patched_sha256":digest(patched)}
         a.out.write_text(json.dumps(manifest,indent=2)+"\n")
-        print(f"Validated patch: {len(tail)}/512 B tail; only 2 stock call sites and checksums changed. No flash performed.")
+        print(f"Validated patch: {len(tail)}/512 B tail; only 3 stock sites and checksums changed. No flash performed.")
 if __name__=="__main__":main()

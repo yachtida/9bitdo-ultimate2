@@ -5,7 +5,7 @@ stock macro slot checks. This module never flashes firmware.
 from __future__ import annotations
 import struct,time,json,zlib
 from pathlib import Path
-from profile import encode,decode,validate,HEADER,RECORD,VERSION,SEQ
+from profile import encode,decode,validate,defaults,HEADER,RECORD,VERSION,SEQ
 CID=0x9b00
 SLOT=0x0302  # XInput mode 3, third stock profile
 BASE=0x3000  # fourth macro, physical 0x6b000 verified from v1.10
@@ -66,8 +66,13 @@ class Device:
             raise RuntimeError("Reserved slot is in use by stock macros. No writes.")
         return status
     def read_profile(self):
-        self.probe()
-        return decode_with_journal(self.slot())
+        status=self.probe()
+        raw=self.slot()
+        # A newly installed default-profile firmware has not provisioned the
+        # reserved sector yet. An erased slot means the embedded standard map.
+        # Unknown or occupied stock macro data must still refuse to decode.
+        if raw==b"\xff"*AREA and not status["valid"]:return defaults()
+        return decode_with_journal(raw)
     def save(self,p,backup:Path):
         raw=encode(validate(p))
         self._guard()

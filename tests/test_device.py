@@ -13,7 +13,7 @@ class Fake:
         self.commands.append((c,sub,off))
         if c==CID:
             if not self.cap:raise TimeoutError()
-            return 12,b"9B2W"+bytes([VERSION,1,1,0,0,7,0,1])
+            return 12,b"9B2W"+bytes([VERSION,1,int(self.mem[:4]==b"U2WL"),0,0,7,0,1])
         if c==2:return n,bytes(self.cfg[off:off+n])
         if c==0x102:
             assert sub==SLOT
@@ -32,7 +32,8 @@ class Fake:
         raise AssertionError(c)
 with tempfile.TemporaryDirectory() as d:
     p=ff14_preset()
-    t=Fake();dev=Device(t);path=Path(d)/"backup.bin";dev.save(p,path)
+    t=Fake();dev=Device(t);assert dev.read_profile()==defaults() and not t.writes
+    path=Path(d)/"backup.bin";dev.save(p,path)
     assert path.read_bytes()==b"\xff"*AREA
     assert decode_with_journal(t.mem)==p
     assert t.commands[-2][:2]==(CID,1) and t.commands[-1][:2]==(7,1)

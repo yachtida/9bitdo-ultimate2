@@ -1,5 +1,5 @@
 """Stage-one receiver qualification utility for the exact 8BitDo Ultimate 2 v1.06.
-Only the receiver application sectors containing our two hooks and tail can change.
+Only the receiver application sectors containing our three hooks and tail can change.
 No controller, bootloader, recovery staging, calibration or pairing writes.
 Boot protocol fields and sector strategy are based on the MIT upstream project
 (ClosetPie107/8bitdo-ultimate2-custom-firmware, pinned c3672c832).
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from preflight import ReadOnlyBoot,enter_receiver,open_hid,unique,TARGET,BOOT,crc16,digest
 from receiver_candidate import CANDIDATE
+from receiver_candidate_v1 import CANDIDATE as CANDIDATE_V1
 
 PID,APP_SIZE,BOOT_SHA,STOCK_SHA,META=TARGET["receiver"]
 APP=0x5000
@@ -20,30 +21,35 @@ STAGING=0x13000
 CHECKSUM=APP+0x9d74
 CRC=CHECKSUM-4
 HOOKS={"hook_rx":(0x12c4,bytes.fromhex("ff97ce9c")),
-       "hook_poll":(0x1cc2,bytes.fromhex("ff97599f"))}
+       "hook_poll":(0x1cc2,bytes.fromhex("ff97599f")),
+       "hook_vendor":(0x731a,bytes.fromhex("13ab03c1"))}
 HOOK_SECTOR=0x6000
+VENDOR_SECTOR=0xc000
 CHECK_SECTOR=0xe000
-ALLOWED_SECTORS=(HOOK_SECTOR,CHECK_SECTOR)
+ALLOWED_SECTORS=(HOOK_SECTOR,VENDOR_SECTOR,CHECK_SECTOR)
 ERASE=4
 WRITE=3
 WRITE_CHUNK=32
-PATCH_SHA="33cb0236653ed9ccd1001b39efae1869740135288df29978122cda36bff7a0d5"
+PATCH_SHA_V1="33cb0236653ed9ccd1001b39efae1869740135288df29978122cda36bff7a0d5"
+PATCH_SHA="da4ce95d753e5ae08afcd9430a5cdec3869107ea49ee0be9b87cbb7755ac0f4e"
 TXN={"target":"Ultimate 2 Wireless receiver v1.06","stock":STOCK_SHA,"patch":PATCH_SHA,
-     "sectors":[HOOK_SECTOR,CHECK_SECTOR]}
+     "sectors":list(ALLOWED_SECTORS)}
 
 def pad_image(app):
     if len(app)>ERASE_END-APP:raise ValueError("application too long")
     return app.ljust(ERASE_END-APP,b"\xff")
 
-def candidate_image(stock):
-    """Apply only the pinned two hooks and our code tail; validate full digest."""
+def candidate_image(stock,legacy=False):
+    """Apply only the pinned hooks and our code tail; validate full digest."""
     if len(stock)!=APP_SIZE or digest(stock)!=STOCK_SHA:raise ValueError("stock receiver SHA256 mismatch")
-    d=CANDIDATE
+    d=CANDIDATE_V1 if legacy else CANDIDATE
+    patch_sha=PATCH_SHA_V1 if legacy else PATCH_SHA
+    hooks={n:v for n,v in HOOKS.items() if not legacy or n!="hook_vendor"}
     if (d["format"]!="9bitdo-receiver-experimental-v1" or d["base_sha256"]!=STOCK_SHA
-            or d["patched_sha256"]!=PATCH_SHA or d["tail_address"]!=APP_END or set(d["hooks"])!=set(HOOKS)):
+            or d["patched_sha256"]!=patch_sha or d["tail_address"]!=APP_END or set(d["hooks"])!=set(hooks)):
         raise ValueError("candidate manifest mismatch")
     b=bytearray(stock)
-    for name,(offset,expected) in HOOKS.items():
+    for name,(offset,expected) in hooks.items():
         entry=d["hooks"][name]
         new=bytes.fromhex(entry["replacement"])
         if entry["offset"]!=offset or len(new)!=4 or stock[offset:offset+4]!=expected:
@@ -54,9 +60,9 @@ def candidate_image(stock):
         raise ValueError("receiver image header mismatch")
     struct.pack_into("<II",b,size-4,zlib.crc32(b[:size-4])^0xffffffff,sum(b[:size-4])&0xffffffff)
     tail=bytes.fromhex(d["tail"])
-    if len(tail)!=468 or digest(b+tail)!=PATCH_SHA:raise ValueError("candidate image SHA256 mismatch")
+    if len(tail)!=(468 if legacy else 488) or digest(b+tail)!=patch_sha:raise ValueError("candidate image SHA256 mismatch")
     old,new=pad_image(stock),pad_image(bytes(b)+tail)
-    if set(dirty_sectors(old,new))!=set(ALLOWED_SECTORS):raise ValueError("unexpected changed sectors")
+    if set(dirty_sectors(old,new))!=(set(ALLOWED_SECTORS)-({VENDOR_SECTOR} if legacy else set())):raise ValueError("unexpected changed sectors")
     if new[:SECTOR]!=old[:SECTOR]:raise ValueError("boot recovery header changed")
     return new
 
@@ -69,9 +75,10 @@ def dirty_sectors(current,want):
     if len(current)!=ERASE_END-APP or len(want)!=len(current):raise ValueError("invalid full image size")
     return [a for a in range(APP,ERASE_END,SECTOR) if slice_sector(current,a)!=slice_sector(want,a)]
 
-def state(current,stock,patched,interrupted=False):
+def state(current,stock,patched,interrupted=False,previous=None):
     if current==stock:return "STOCK"
     if current==patched:return "PATCHED"
+    if previous is not None and current==previous:return "PATCHED_V1"
     if interrupted and set(dirty_sectors(current,stock))<=set(ALLOWED_SECTORS):
         # A local transaction record is required. No general-purpose force mode.
         return "INTERRUPTED"
@@ -160,13 +167,13 @@ def write_application(boot,current,want):
     if not changed<=set(ALLOWED_SECTORS):raise ValueError("attempt to change forbidden sector")
     # Invalidate the checksum sector first. Never erase the header sector.
     # This prevents a partial hook update booting against an old valid checksum.
-    order=[CHECK_SECTOR]+([HOOK_SECTOR] if HOOK_SECTOR in changed else [])
+    order=[CHECK_SECTOR]+sorted(changed-{CHECK_SECTOR})
     for addr in order:
         print(f"消去 0x{addr:05x}",flush=True);boot.erase(addr)
         if boot.read(addr,SECTOR)!=b"\xff"*SECTOR:raise IOError("erase readback mismatch")
     # Write hook changes first and checksum sector second; CRC/sum share the
     # same 32-byte chunk. It must be the last programmed chunk.
-    for addr in ([HOOK_SECTOR] if HOOK_SECTOR in changed else [])+[CHECK_SECTOR]:
+    for addr in sorted(changed-{CHECK_SECTOR})+[CHECK_SECTOR]:
         data=slice_sector(want,addr);offsets=list(range(0,SECTOR,WRITE_CHUNK))
         offsets.sort(key=lambda off: addr+off<=CHECKSUM<addr+off+WRITE_CHUNK)
         for off in offsets:
@@ -182,7 +189,7 @@ def inspect_receiver(boot,root):
     want_stock=pad_image(stock);want_patch=candidate_image(stock)
     b,j=verified_backup(root,stock)
     current=read_progress(boot,APP,ERASE_END-APP,"現在のアプリと末尾")
-    current_state=state(current,want_stock,want_patch,known_transaction(j,b,stock))
+    current_state=state(current,want_stock,want_patch,known_transaction(j,b,stock),candidate_image(stock,True))
     return current_state,current,want_stock,want_patch,b,j,stock
 
 def run(mode,root,confirm=input,hid_module=None):
@@ -193,12 +200,12 @@ def run(mode,root,confirm=input,hid_module=None):
     try:
         cur,current,old,new,b,j,stock=inspect_receiver(boot,root)
         print(f"現在の状態: {cur}\n受信機 v1.06 / ブートローダー・復旧コピー一致")
-        print("変更対象: 0x6000 / 0xe000 の2セクタのみ")
+        print("変更可能な範囲: 0x6000 / 0xc000 / 0xe000（実際に異なるセクタのみ）")
         if mode=="inspect":
             print("PASS: 読み取りと純正バックアップ完了。デバイス書込みなし。");return 0
         if mode=="install":
             if cur=="PATCHED":print("すでに候補と一致。書込みなし。");return 0
-            if cur!="STOCK":raise ValueError("途中状態です。先に純正へ復旧してください")
+            if cur not in ("STOCK","PATCHED_V1"):raise ValueError("途中状態です。先に純正へ復旧してください")
             target=new;phrase="INSTALL RECEIVER"
         elif mode=="restore":
             if cur=="STOCK":print("すでに純正と一致。書込みなし。");return 0
@@ -238,7 +245,8 @@ def self_test():
         except ValueError:pass
         else:raise AssertionError("forbidden sector accepted")
     assert CANDIDATE["patched_sha256"]==PATCH_SHA
-    assert len(bytes.fromhex(CANDIDATE["tail"]))==468
+    assert len(bytes.fromhex(CANDIDATE["tail"]))==488
+    assert bytes.fromhex(CANDIDATE["tail"]).startswith(bytes.fromhex(CANDIDATE_V1["tail"]))
     print("9BitDo receiver installer: pinned manifest and mutation boundaries OK")
 
 def main():
@@ -246,7 +254,7 @@ def main():
         self_test();return 0
     print("9BitDo Studio / 受信機の段階的実機検証\n対象: Ultimate 2 Wireless 2.4GHz 受信機 v1.06 のみ")
     print("1: 読み取り検査＋PC上に純正バックアップ（書込みなし）")
-    print("2: 受信機だけ実験版へ変更（未実機検証）")
+    print("2: 受信機の設定通信対応版へ更新（以前の実験版も対応）")
     print("3: 受信機だけ純正v1.06へ復旧")
     choice=input("番号を選択: ").strip()
     if choice not in ("1","2","3"):print("キャンセル");return 1
