@@ -15,3 +15,28 @@ try:encode(p)
 except ValueError:pass
 else:raise AssertionError("duplicate accepted")
 print("profile codec: round-trip, CRC rejection, invalid mapping rejection passed")
+for swap in (False,True):
+    q=ff14_preset(swap)
+    assert len(encode(q))==1772 and decode(encode(q))==q
+    trigger_sources=["L3","R3","L4","R4"]
+    assert len([b for b in q[0] if b["kind"]==SEQ])==4
+    assert sum(b["kind"]==3 for l in q[1:] for b in l)==24
+    assert format_sequence(q[0][BUTTONS.index("L4" if swap else "L3")]["codes"])==["+LT","-LT","+LT"]
+    for b in trigger_sources:assert q[0][BUTTONS.index(b)]["mods"]==SEQ_GUARD_FACE
+tokens=["+M:LCtrl","+K:1","wait:50","-K:1","-M:LCtrl","+RT","-RT","+RT"]
+assert format_sequence(parse_sequence(tokens))==tokens
+q=defaults();q[0][BUTTONS.index("LB")]={"kind":4,"codes":[],"gap":35,"mods":0};validate(q)
+for bad in [
+    (["-RT"],35,False),(["+RT","+RT"],35,False),(["+RT","wait:50"],35,False),
+    (["+RT","wait:1","-RT"],35,False),(["+K:1"],35,True),(["+RT"],9,False)
+]:
+    try:seq(bad[0],bad[1],bad[2])
+    except ValueError:pass
+    else:raise AssertionError(bad)
+# Backward-compatible import of old profile, but never a new sequence under v1 header.
+old=bytearray(encode(defaults()));old[4:6]=b"\x01\x00";assert decode(old)==defaults()
+old=bytearray(encode(ff14_preset()));old[4:6]=b"\x01\x00"
+try:decode(old)
+except ValueError:pass
+else:raise AssertionError("version mismatch")
+print("sequence codec: presets, 72-slot maps, syntax, bounds and backwards compatibility passed")

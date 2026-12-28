@@ -18,6 +18,14 @@ int main(void){
  assert(store_open(&s,rd,0));assert(store_lookup(&s,rd,0,0,PL,&out)&&out.code[0]==RT);
  assert(s.next==1792+64);assert(store_append(&s,rd,wr,0,PL,&b));
  assert(store_open(&s,rd,0));assert(store_lookup(&s,rd,0,0,PL,&out)&&out.code[0]==LT);
+ Binding seq={.kind=SEQUENCE,.length=3,.gap_ms=35,.code={RT,SEQ_PAD_UP+RT,RT}};
+ assert(store_append(&s,rd,wr,0,R4,&seq));assert(store_open(&s,rd,0));
+ assert(store_lookup(&s,rd,0,0,R4,&out)&&out.kind==SEQUENCE&&out.code[1]==SEQ_PAD_UP+RT);
+ /* New v2 profile works, old v1 profile cannot misinterpret new instructions. */
+ p.map[0][R4]=seq;memset(sector,0xff,sizeof sector);memcpy(sector,"U2WL",4);sector[4]=2;sector[5]=0;
+ sector[6]=STORE_BODY_SIZE&255;sector[7]=STORE_BODY_SIZE>>8;memcpy(sector+12,&p,sizeof p);put(sector+8,crc32(sector+12,sizeof p));
+ assert(store_open(&s,rd,0));assert(store_lookup(&s,rd,0,0,R4,&out)&&out.kind==SEQUENCE);
+ sector[4]=1;assert(!store_open(&s,rd,0));sector[4]=2;assert(store_open(&s,rd,0));
  sector[100]^=1;assert(!store_open(&s,rd,0));assert(!store_append(&s,rd,wr,0,PL,&b));
  puts("store: CRC, readback, append-only journal, interrupted commit and recovery passed");
 }

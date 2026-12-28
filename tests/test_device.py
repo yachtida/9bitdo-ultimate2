@@ -2,7 +2,7 @@ import sys,tempfile,struct
 from pathlib import Path
 sys.path.insert(0,"config")
 from device import *
-from profile import defaults
+from profile import defaults,ff14_preset
 class Fake:
     def __init__(self,probe=True):
         self.cap=probe;self.mem=bytearray(b"\xff"*AREA);self.cfg=bytearray(1592);self.writes=0;self.commands=[]
@@ -13,7 +13,7 @@ class Fake:
         self.commands.append((c,sub,off))
         if c==CID:
             if not self.cap:raise TimeoutError()
-            return 12,b"9B2W"+bytes([1,1,1,0,0,7,0,1])
+            return 12,b"9B2W"+bytes([VERSION,1,1,0,0,7,0,1])
         if c==2:return n,bytes(self.cfg[off:off+n])
         if c==0x102:
             assert sub==SLOT
@@ -31,7 +31,7 @@ class Fake:
         if c==7:return 0,b""
         raise AssertionError(c)
 with tempfile.TemporaryDirectory() as d:
-    p=defaults();p[0][18]={"kind":4,"codes":[],"gap":35,"mods":0}
+    p=ff14_preset()
     t=Fake();dev=Device(t);path=Path(d)/"backup.bin";dev.save(p,path)
     assert path.read_bytes()==b"\xff"*AREA
     assert decode_with_journal(t.mem)==p

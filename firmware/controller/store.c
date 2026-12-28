@@ -8,15 +8,15 @@ static bool erased(const uint8_t*p,unsigned n){while(n--)if(*p++!=0xff)return fa
 static bool same(const uint8_t*a,const uint8_t*b,unsigned n){while(n--)if(*a++!=*b++)return false;return true;}
 static bool decode_record(uint8_t *r,uint8_t *target,Binding *b){
  if(le32(r)!=0x314a4239u||r[4]<PL||r[4]>=U2W_BUTTONS||r[5]||r[6]||r[7]||le32(r+28)!=~crc_update(~0u,r,28))return false;
- *target=r[4];memcpy(b,r+8,20);return binding_valid(b,0,*target)&&b->kind==PAD_CHORD;
+ *target=r[4];memcpy(b,r+8,20);return binding_valid(b,0,*target)&&(b->kind==PAD_CHORD||b->kind==SEQUENCE);
 }
 bool store_open(Store*s,StoreRead read,void*ctx){
  uint8_t header[12],raw[32];memset(s,0,sizeof(*s));
- if(!read(ctx,0,header,12)||le32(header)!=0x4c573255u||header[4]!=1||header[5]||((unsigned)header[6]|(unsigned)header[7]<<8)!=STORE_BODY_SIZE)return false;
+ if(!read(ctx,0,header,12)||le32(header)!=0x4c573255u||(header[4]!=1&&header[4]!=2)||header[5]||((unsigned)header[6]|(unsigned)header[7]<<8)!=STORE_BODY_SIZE)return false;
  uint32_t crc=~0u;
  for(unsigned l=0;l<U2W_LAYERS;l++)for(unsigned b=0;b<U2W_BUTTONS;b++){
   Binding x;
-  if(!read(ctx,12+20*(l*U2W_BUTTONS+b),&x,20)||!binding_valid(&x,l,b))return false;
+  if(!read(ctx,12+20*(l*U2W_BUTTONS+b),&x,20)||!binding_valid(&x,l,b)||(header[4]==1&&x.kind==SEQUENCE))return false;
   crc=crc_update(crc,(uint8_t*)&x,20);
  }
  if(~crc!=le32(header+8))return false;
@@ -37,7 +37,7 @@ bool store_lookup(const Store*s,StoreRead read,void*ctx,uint8_t l,uint8_t b,Bind
  return read(ctx,12+20*(l*U2W_BUTTONS+b),out,20)&&binding_valid(out,l,b);
 }
 bool store_append(Store*s,StoreRead read,StoreWrite write,void*ctx,uint8_t target,const Binding*b){
- if(!s->valid||target<PL||target>=U2W_BUTTONS||b->kind!=PAD_CHORD||!binding_valid(b,0,target)||s->next+32u>STORE_FLASH_SIZE)return false;
+ if(!s->valid||target<PL||target>=U2W_BUTTONS||(b->kind!=PAD_CHORD&&b->kind!=SEQUENCE)||!binding_valid(b,0,target)||s->next+32u>STORE_FLASH_SIZE)return false;
  uint8_t r[32],verify[32];
  if(!read(ctx,s->next,verify,32)||!erased(verify,32))return false;
  memset(r,0,sizeof(r));put32(r,0x314a4239u);r[4]=target;memcpy(r+8,b,20);put32(r+28,~crc_update(~0u,r,28));

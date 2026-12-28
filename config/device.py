@@ -5,7 +5,7 @@ stock macro slot checks. This module never flashes firmware.
 from __future__ import annotations
 import struct,time,json,zlib
 from pathlib import Path
-from profile import encode,decode,validate,HEADER,RECORD
+from profile import encode,decode,validate,HEADER,RECORD,VERSION,SEQ
 CID=0x9b00
 SLOT=0x0302  # XInput mode 3, third stock profile
 BASE=0x3000  # fourth macro, physical 0x6b000 verified from v1.10
@@ -43,7 +43,7 @@ class Device:
     def close(self):self.t.close()
     def probe(self,reload=False):
         n,d=self.t.request(frame(CID,int(reload)),CID)
-        if n!=12 or len(d)!=12 or d[:4]!=b"9B2W" or d[4]!=1:raise RuntimeError("9BitDo firmware capability not found. No writes performed.")
+        if n!=12 or len(d)!=12 or d[:4]!=b"9B2W" or d[4]!=VERSION:raise RuntimeError("9BitDo firmware capability not found. No writes performed.")
         return {"unused":bool(d[5]),"valid":bool(d[6]),"busy":bool(d[7]),"next":int.from_bytes(d[8:10],"little"),"journal_mask":d[10],"receiver_cap":bool(d[11])}
     def read_bytes(self,cmd,sub,base,size,chunk=32):
         out=bytearray()
@@ -104,7 +104,7 @@ def decode_with_journal(raw):
         r=raw[o:o+32]
         if len(r)!=32 or r[:4]!=b"9BJ1" or not 18<=r[4]<22 or r[5:8]!=b"\0"*3 or zlib.crc32(r[:28])!=int.from_bytes(r[28:32],"little"):continue
         k,n,g,m,*c=RECORD.unpack(r[8:28])
-        if k!=2 or not 1<=n<=16:continue
+        if k not in (2,SEQ) or not 1<=n<=16:continue
         candidate={"kind":k,"codes":c[:n],"gap":g,"mods":m}
         old=p[0][r[4]];p[0][r[4]]=candidate
         try:validate(p)

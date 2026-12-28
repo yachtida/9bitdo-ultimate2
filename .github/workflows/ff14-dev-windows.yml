@@ -1,0 +1,70 @@
+name: FF14 development tools and host validation
+on:
+  push:
+    paths: ['core/**', 'config/**', 'firmware/**', 'tests/**', 'tools/**', 'docs/ff14-input.md', '.github/workflows/ff14-dev-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: C core and store tests
+        run: |
+          set -eux
+          for t in test_remap test_sequence; do
+            gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined core/remap.c tests/$t.c -o /tmp/$t
+            /tmp/$t
+          done
+          for t in test_keyboard_rf test_raw_bridge; do
+            gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/$t.c -o /tmp/$t
+            /tmp/$t
+          done
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined core/remap.c firmware/controller/store.c tests/test_store.c -o /tmp/test_store
+          /tmp/test_store
+      - name: Profile and protocol tests
+        run: |
+          set -eux
+          for t in tests/test_*.py; do python "$t"; done
+          python -m py_compile config/*.py
+  windows-tools:
+    runs-on: windows-latest
+    needs: host-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller hidapi
+      - run: |
+          python tests/test_profile.py
+          python tests/test_device.py
+          python tests/test_preflight.py
+          python tests/test_xinput_check.py
+          python config/editor.py --self-test
+      - name: Package GUI and read-only diagnostics
+        run: |
+          python -m PyInstaller --clean --onefile --windowed --name 9bitdo-editor config/editor.py
+          python -m PyInstaller --clean --onefile --console --name 9bitdo-preflight tools/preflight.py
+          python -m PyInstaller --clean --onefile --console --name 9bitdo-xinput-check tools/xinput_check.py
+      - name: Verify packaged entry points
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/9bitdo-editor.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Editor self-test failed: $($p.ExitCode)" }
+          .\dist\9bitdo-preflight.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "Preflight self-test failed" }
+          Copy-Item docs/ff14-input.md dist/READ_ME.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9bitdo-ff14-development-tools-windows
+          path: |
+            dist/9bitdo-editor.exe
+            dist/9bitdo-preflight.exe
+            dist/9bitdo-xinput-check.exe
+            dist/READ_ME.md
+          if-no-files-found: error

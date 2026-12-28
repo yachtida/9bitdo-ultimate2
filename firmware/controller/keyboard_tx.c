@@ -14,7 +14,7 @@ typedef struct {
  Engine engine;
  Keyboard current,queued[4];
  uint8_t seq[4];
- Output output;
+ Output output,queued_output[4],inflight_output;
 } TxState;
 #define TX ((volatile TxState *)0x00847c00u)
 #define M8(a) (*(volatile uint8_t *)(a))
@@ -59,7 +59,7 @@ static bool flash_write_local(void*ctx,uint32_t off,const void*src,uint16_t n){
 }
 static void profile_lookup(void*ctx,uint8_t layer,uint8_t button,Binding*out){
  TxState*s=ctx;
- if(layer==0&&button>=PL&&(s->store.mask&(1u<<(button-PL)))){*out=s->store.extra[button-PL];return;}
+ if(layer==0&&button>=PL&&reserved_unused()&&(s->store.mask&(1u<<(button-PL)))){*out=s->store.extra[button-PL];return;}
  if(s->store.valid&&reserved_unused()&&store_lookup(&s->store,flash_read_local,0,layer,button,out))return;
  *out=new_profile.map[layer][button];
 }
@@ -70,6 +70,7 @@ static TxState *state(void){
  return s;
 }
 void custom_24g_init(void){memset((void*)TX,0,sizeof(TxState));stock_24g_init();}
+static int analog_neutral(void){uint16_t v=M16(0x00846d40u);return (v&255u)<=8u&&(v>>8)<=8u;}
 static int capable(TxState *s){return s->cap && (uint32_t)(TICK-s->last_ack)<CAP_TICKS;}
 /* Physical scan at 0x5622; preserves raw stock word, so existing power and Map
  * logic sees unchanged inputs. Only custom report compositor uses this snapshot.
@@ -79,9 +80,15 @@ uint32_t custom_scan(uint32_t raw){
  TxState *s=state();
  uint32_t physical=logical_input(raw,M16(0x00846d40u));
  s->physical=physical;
- if(!capable(s)){s->active=0;s->blocked=0;capture_reset(&s->capture);return raw;}
+ if(!capable(s)){
+   if(s->active&&(physical||!analog_neutral()))s->blocked=1;
+   s->active=0;capture_reset(&s->capture);
+   if(!physical&&analog_neutral())s->blocked=0;
+   return raw;
+ }
  if(!s->active){
-   if(physical)return raw;
+   if(physical||!analog_neutral())return raw;
+   s->blocked=0;
    if(!s->scanned_store){if(reserved_unused())store_open(&s->store,flash_read_local,0);s->scanned_store=1;}
    engine_reset(&s->engine);capture_reset(&s->capture);s->last_tick=TICK;s->ms=0;s->active=1;
  }
@@ -119,14 +126,17 @@ uint32_t custom_scan(uint32_t raw){
  * remapping to trigger outputs uses full scale. */
 uint32_t custom_report(uint8_t *data){
  TxState *s=state();
- if(!s->active||!capable(s))return 0;
+ if(!s->active||!capable(s)){
+   if(s->blocked){uint32_t *v=(uint32_t *)data;*v=raw_output(*v,0);data[12]=data[13]=0;}
+   return 0;
+ }
  uint32_t *buttons=(uint32_t *)data;
  *buttons=raw_output(*buttons,s->output.pad);
  for(unsigned i=0;i<2;i++){
   uint8_t k=(uint8_t)(LT+i);const Binding *b=&s->engine.selected[k];
   if(!(s->engine.active&LOGICAL_BIT(k))){
     /* Preserve partial analog travel on ordinary unmapped triggers. */
-    if(!(s->output.pad&LOGICAL_BIT(k))&&!(s->physical&LOGICAL_BIT(k))&&!s->blocked)continue;
+    if(!(s->output.pad&LOGICAL_BIT(k))&&!(s->physical&LOGICAL_BIT(k))&&!s->blocked&&(s->engine.analog_identity&(1u<<i)))continue;
     data[12+i]=(s->output.pad&LOGICAL_BIT(k))?255u:0u;continue;
   }
   int identity=b->kind==PAD_CHORD&&b->length==1&&b->code[0]==k;
@@ -144,7 +154,7 @@ int custom_queue(uint32_t t,const void *data,uint32_t n,uint32_t arg){
  TxState *s=state();unsigned cur=RING_HEAD&3u;
  int ok=stock_rf_tx(t,data,n,arg);
  if(ok&&t==5&&n==16&&s->active&&capable(s)){
-  s->queued[cur]=s->current;s->seq[cur]=++s->sequence;s->last_send=TICK;
+  s->queued[cur]=s->current;s->queued_output[cur]=s->output;s->seq[cur]=++s->sequence;s->last_send=TICK;
  }
  return ok;
 }
@@ -154,7 +164,7 @@ void custom_rf_send(const uint8_t *data,uint32_t len){
  if(!s->active||!capable(s)||len!=16u){s->inflight=0;stock_rf_stick_send(data,len);return;}
  uint8_t packet[32];stock_rf_stick_build(packet,data,len);
  unsigned i=RING_TAIL&3u;
- kb_pack(packet,&s->queued[i],s->seq[i]);s->inflight=1;
+ kb_pack(packet,&s->queued[i],s->seq[i]);s->inflight_output=s->queued_output[i];s->inflight=1;
  M32(0x00846fd8u)=KB_LEN+1u;M8(0x00846fdcu)=KB_LEN;
  RF_CHAN_TX[M8(0x00846178u)]++;M32(0x00846168u)++;
  if(M8(0x00846179u)==1u)M8(0x00846179u)=2u;
@@ -163,7 +173,10 @@ void custom_rf_send(const uint8_t *data,uint32_t len){
 void custom_rf_ack(uint32_t up){
  TxState *s=state();
  s->cap=RF_RX[5+KB_ACK_OFF]==KB_CAP;s->last_ack=TICK;
- if(s->inflight&&s->cap)s->delivered=1;
+ if(s->inflight&&s->cap&&s->inflight_output.pad==s->output.pad&&s->inflight_output.modifiers==s->output.modifiers){
+   unsigned i=0;while(i<6&&s->inflight_output.keys[i]==s->output.keys[i])i++;
+   if(i==6)s->delivered=1;
+ }
  s->inflight=0;
  stock_rf_set_link(up);
 }
@@ -188,7 +201,7 @@ void custom_config_dispatch(const uint8_t *req,uint8_t via_rf){
  reply[0]=4;memcpy(reply+1,req,16);reply[1]=4;reply[2]=0;reply[3]=0;reply[4]=0x9b;
  reply[5]=12;reply[6]=0;
  reply[17]='9';reply[18]='B';reply[19]='2';reply[20]='W';
- reply[21]=1;reply[22]=(uint8_t)reserved_unused();reply[23]=s->store.valid;
+ reply[21]=2;reply[22]=(uint8_t)reserved_unused();reply[23]=s->store.valid;
  reply[24]=status;reply[25]=(uint8_t)s->store.next;reply[26]=(uint8_t)(s->store.next>>8);reply[27]=s->store.mask;reply[28]=s->cap;
  if(via_rf)stock_config_rf_send(29,reply);else (void)stock_config_usb_send(reply,63,2);
 }
