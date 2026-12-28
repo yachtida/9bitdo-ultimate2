@@ -1,0 +1,42 @@
+name: Controller qualification tools
+on:
+  push:
+    paths: ['tools/controller_install.py', 'tools/controller_candidate.py', 'tests/test_controller_install.py', 'tools/preflight.py', 'tools/receiver_install.py', 'docs/controller-qualification.md', '.github/workflows/controller-qualification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/test_controller_install.py
+      - run: python tests/test_preflight.py
+  windows:
+    needs: simulator
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller hidapi
+      - run: python -m PyInstaller --clean --onefile --console --name 9bitdo-controller-qualification tools/controller_install.py
+      - name: Verify packaged entry point without a physical device
+        shell: pwsh
+        run: |
+          .\dist\9bitdo-controller-qualification.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Packaged self-test failed" }
+          Copy-Item docs/controller-qualification.md dist/READ_ME.md
+          Copy-Item tools/LICENSE-upstream.txt dist/LICENSE-upstream.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9bitdo-controller-qualification-windows
+          path: |
+            dist/9bitdo-controller-qualification.exe
+            dist/READ_ME.md
+            dist/LICENSE-upstream.txt
+          if-no-files-found: error

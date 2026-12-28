@@ -67,3 +67,10 @@ bootloader remain untouched. Hardware programming and recovery have **not yet be
 validated**; do not treat this experimental tool as a release or flash the controller
 together with the receiver. No stock binaries are shipped. The generated candidate
 contains only our patch and its pinned hashes.
+
+The separate [controller qualification tool](docs/controller-qualification.md)
+is stage two only after the receiver passes compatibility testing. It builds a
+pinned standard-profile candidate from the device's own exact stock app and
+requires a verified local backup, typed confirmation, bounded sector writes,
+header-last erase order and checksum-last commit. A restoration transaction
+cannot change bootloader, pairing, calibration or unrelated app sectors.
