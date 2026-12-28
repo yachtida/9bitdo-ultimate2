@@ -1,0 +1,49 @@
+name: 9BitDo read-only slot inspector
+on:
+  push:
+    branches: [main]
+    paths: ['diagnostics/**', '.github/workflows/slot-inspect.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller hidapi
+      - run: python diagnostics/slot_inspect.py --self-test
+      - run: python -m PyInstaller --clean --onefile --console --paths config --name 9bitdo-slot-inspect diagnostics/slot_inspect.py
+      - run: .\dist\9bitdo-slot-inspect.exe --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 9bitdo-slot-inspect-windows
+          path: dist/9bitdo-slot-inspect.exe
+          if-no-files-found: error
+  publish:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 9bitdo-slot-inspect-windows
+          path: package
+      - name: Publish read-only diagnostic
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="slot-inspector-${GITHUB_RUN_NUMBER}"
+          (cd package && zip ../9BitDo-Slot-Inspector.zip 9bitdo-slot-inspect.exe)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" 9BitDo-Slot-Inspector.zip --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" 9BitDo-Slot-Inspector.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "9BitDo read-only slot inspector" --notes "Reads configuration slot and validates CRC. Never writes to the device. Saves a local JSON diagnostic." --prerelease
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets
