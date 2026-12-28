@@ -34,7 +34,7 @@ class SequenceDialog:
                                ("RT→LT",["+RT","+LT"]),("LT→RT",["+LT","+RT"])):
             ttk.Button(quick,text=caption,command=lambda t=tokens:self.replace(t)).pack(side="left",padx=2)
         self.preview=ttk.Label(f,text="");self.preview.pack(anchor="w",pady=5)
-        ttk.Button(f,text="適用",command=self.accept).pack(anchor="e");self.summary()
+        ttk.Button(f,text="適用",command=self.accept).pack(anchor="e");self.gap.trace_add("write",lambda *_:self.summary());self.summary()
     def args(self):
         op=self.op.get()
         vals=[BUTTONS[i] for i in sorted(PAD)] if op.startswith("Pad") else list(KEYS) if op.startswith("キー") else list(MOD_NAMES) if op.startswith("修飾") else ["10","20","35","50","80","100","150","200","255"]
@@ -181,10 +181,22 @@ class App:
         if f:=filedialog.asksaveasfilename(defaultextension=".u2wl"):Path(f).write_bytes(encode(self.p))
 if __name__=="__main__":
     import argparse
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--self-test",action="store_true");a=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--self-test",action="store_true");ap.add_argument("--smoke-ui",action="store_true");a=ap.parse_args()
     if a.self_test:
         for swap in (False,True):
             p=ff14_preset(swap);assert decode(encode(p))==p
         print("9BitDo editor: FF14 presets, sequence codec OK")
+    elif a.smoke_ui:
+        root=tk.Tk()
+        try:
+            app=App(root);root.update()
+            app.p=ff14_preset();app.button=BUTTONS.index("R3");app.refresh()
+            root.update();assert app.kind.get()==KINDS[SEQ] and app.guard.get()
+            d=SequenceDialog(root,app.p[0][app.button]["codes"],35,True,app.assign)
+            root.update();d.replace(["+RT","-RT","+RT"]);d.accept();root.update()
+            assert app.p[0][app.button]==seq(["+RT","-RT","+RT"],guard=True)
+            app.tab.set("PL");app.switch();root.update()
+            assert app.layer==1
+        finally:root.destroy()
     else:
         root=tk.Tk();App(root);root.mainloop()

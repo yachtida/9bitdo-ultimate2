@@ -56,6 +56,9 @@ jobs:
         run: |
           $p = Start-Process -FilePath "dist/9bitdo-editor.exe" -ArgumentList "--self-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Editor self-test failed: $($p.ExitCode)" }
+          $ui = Start-Process -FilePath "dist/9bitdo-editor.exe" -ArgumentList "--smoke-ui" -PassThru
+          if (-not $ui.WaitForExit(60000)) { $ui.Kill(); throw "Editor UI smoke test timed out" }
+          if ($ui.ExitCode -ne 0) { throw "Editor UI smoke test failed: $($ui.ExitCode)" }
           .\dist\9bitdo-preflight.exe --help
           if ($LASTEXITCODE -ne 0) { throw "Preflight self-test failed" }
           Copy-Item docs/ff14-input.md dist/READ_ME.md
