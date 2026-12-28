@@ -51,7 +51,7 @@ def main():
         print(f"接続中 Index: {connected}");i=int(input("検査対象の番号: "))
         if i not in connected:raise RuntimeError("無効な番号")
     else:i=connected[0]
-    print(f"XInput {i} / 読み取り専用。設定は変えません。FF14を閉じて検査してください。")
+    print(f"XInput {i} / 読み取り専用。設定は変えません。ゲームを閉じて検査してください。")
     steps=[
         ("LT_TURBO","純正設定でLT連射を有効にし、開始後LTを3秒ほど押し続け、終了前に離す。"),
         ("RT_TURBO","LT連射を解除しRT連射を有効に。開始後RTを3秒ほど押し続け、終了前に離す。"),

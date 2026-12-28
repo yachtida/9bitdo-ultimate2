@@ -1,7 +1,7 @@
-name: FF14 development tools and host validation
+name: 9BitDo Studio development tools and host validation
 on:
   push:
-    paths: ['core/**', 'config/**', 'firmware/**', 'tests/**', 'tools/**', 'docs/ff14-input.md', '.github/workflows/ff14-dev-windows.yml']
+    paths: ['core/**', 'config/**', 'firmware/**', 'tests/**', 'tools/**', 'docs/**', 'README.md', '.github/workflows/ff14-dev-windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,15 +65,17 @@ jobs:
           if (-not $cap.WaitForExit(60000)) { $cap.Kill(); throw "Capture timed out" }
           if ($cap.ExitCode -ne 0) { throw "Capture failed: $($cap.ExitCode)" }
           if ((Get-ChildItem screenshots/*.png).Count -ne 5) { throw "Expected five screenshots" }
-          Copy-Item docs/ff14-input.md dist/READ_ME.md
+          Copy-Item docs/quick-start.md dist/READ_ME.md
+          Copy-Item docs/ff14-input.md dist/PRESET_GUIDE.md
       - uses: actions/upload-artifact@v4
         with:
-          name: 9bitdo-ff14-development-tools-windows
+          name: 9bitdo-studio-development-tools-windows
           path: |
             dist/9bitdo-editor.exe
             dist/9bitdo-preflight.exe
             dist/9bitdo-xinput-check.exe
             dist/READ_ME.md
+            dist/PRESET_GUIDE.md
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

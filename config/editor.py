@@ -93,7 +93,7 @@ class SequenceDialog(QDialog):
         self.op.currentIndexChanged.connect(self.args);self.args()
         action=row();action.addWidget(button("＋ 追加",self.add,"primary"));action.addWidget(button("更新",self.change));pr.addLayout(action)
         pr.addWidget(divider());pr.addWidget(label("既定の間隔","subtitle"));self.gap=Spin();self.gap.setRange(10,255);self.gap.setValue(gap);self.gap.setSuffix(" ms");pr.addWidget(self.gap)
-        self.guard=Check("XHB切替時の誤爆防止");self.guard.setChecked(guard);self.guard.setToolTip("切替完了前のABXY/十字キーは取り消し、再押下が必要です");pr.addWidget(self.guard)
+        self.guard=Check("トリガー切替確認まで入力を抑制");self.guard.setChecked(guard);self.guard.setToolTip("LT/RTのみのシーケンスで、無線応答前のABXY/十字キー入力を取り消します。改めて押してください。");pr.addWidget(self.guard)
         pr.addWidget(label("待機ステップで個別の間隔を指定できます。","subtitle",True));pr.addStretch();main.addWidget(panel,2)
         layout.addLayout(main,1)
         final,fl=card("inset",12,5);fl.addWidget(label("ボタンを離すまで維持する最終出力","overline"));self.final=label("","section");fl.addWidget(self.final)
@@ -161,7 +161,7 @@ class SequenceDialog(QDialog):
 class App(QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle("9BitDo Studio | Ultimate 2 Wireless");self.resize(1250,800);self.setMinimumSize(990,625)
-        self.p=ff14_preset();self.profile_name="FF14 · 72枠";self.layer=0;self.button=BUTTONS.index("R3");self.view="front";self.loading=False;self.dirty=False;self.modified=False
+        self.p=defaults();self.profile_name="標準プロファイル";self.layer=0;self.button=BUTTONS.index("R3");self.view="front";self.loading=False;self.dirty=False;self.modified=False
         root=QWidget();self.setCentralWidget(root);outer=QVBoxLayout(root);outer.setContentsMargins(0,0,0,0);outer.setSpacing(0)
         header=QFrame();header.setObjectName("header");h=row(13);header.setLayout(h);h.setContentsMargins(22,14,22,14)
         mark=label("9B");mark.setAlignment(Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(46,46);mark.setStyleSheet(f"background:{ACCENT};color:#102926;border-radius:11px;font-size:21px;font-weight:800;");h.addWidget(mark)
@@ -170,11 +170,11 @@ class App(QMainWindow):
         h.addWidget(button("本体から読込",self.device_load));h.addWidget(button("本体へ保存",self.device_save,"primary"));outer.addWidget(header)
         work=QWidget();wl=QVBoxLayout(work);wl.setContentsMargins(19,16,19,15);wl.setSpacing(12);outer.addWidget(work,1)
         toolbar=row(10);profilebox,pl=card(margin=10,space=1);pl.addWidget(label("ACTIVE PROFILE","overline"));self.profile_title=label(self.profile_name,"section");pl.addWidget(self.profile_title);toolbar.addWidget(profilebox,1)
-        preset=select_combo([("FF14 · 初期配置（72枠）",0),("FF14 · L3/R3拡張（72枠）",1),("標準パッド",2)])
+        preset=select_combo([("標準パッド",2),("FF14 · 基本配置",0),("FF14 · L3/R3拡張",1)])
         self.preset_combo=preset;toolbar.addWidget(preset,0);toolbar.addWidget(button("プリセット適用",self.preset));toolbar.addWidget(button("入力確認",self.monitor));wl.addLayout(toolbar)
         layers=row(8);layers.addWidget(label("入力レイヤー","section"));self.layer_buttons=[]
         group=QButtonGroup(self);group.setExclusive(True)
-        for i,(name,desc) in enumerate((("Normal","基本"),("PL","Ctrl"),("PR","Alt"),("PL+PR","Shift"))):
+        for i,(name,desc) in enumerate((("Normal","基本"),("PL","レイヤー 1"),("PR","レイヤー 2"),("PL+PR","レイヤー 3"))):
             b=button(f"{name}    {desc}",lambda _,n=i:self.set_layer(n),"segment",True);group.addButton(b);self.layer_buttons.append(b);layers.addWidget(b)
         layers.addStretch();self.layer_caption=label("","subtitle");layers.addWidget(self.layer_caption);wl.addLayout(layers)
         main=row(12);wl.addLayout(main,1)
@@ -193,14 +193,14 @@ class App(QMainWindow):
         sl.addWidget(diagram_panel,1)
         legend=row();legend.addWidget(label("●  カスタム割り当て","subtitle"));legend.itemAt(0).widget().setStyleSheet(f"color:{ACCENT};")
         legend.addWidget(label("  ○ 標準 / 継承","subtitle"));legend.addStretch();legend.addWidget(label("DIRECT MAPPING","overline"));sl.addLayout(legend)
-        summary,sm=card("inset",12,8);self.summary_panel=summary;r=row();col=QVBoxLayout();col.setSpacing(2);col.addWidget(label("現在のプリセット","overline"));self.stage_title=label("FF14 ホットバー","section");col.addWidget(self.stage_title);r.addLayout(col,1)
-        self.slot_count=label("72","big");r.addWidget(self.slot_count);r.addWidget(label("最大枠","subtitle"),0,Qt.AlignmentFlag.AlignBottom);sm.addLayout(r)
-        self.stage_desc=label("XHB ＋ WXHB ＋ 背面レイヤーで、セット切替を減らす。","subtitle",True);sm.addWidget(self.stage_desc);sl.addWidget(summary)
+        summary,sm=card("inset",12,8);self.summary_panel=summary;r=row();col=QVBoxLayout();col.setSpacing(2);col.addWidget(label("PROFILE OVERVIEW","overline"));self.stage_title=label("入力レイヤーと割り当て","section");col.addWidget(self.stage_title);r.addLayout(col,1)
+        self.slot_count=label("0","big");r.addWidget(self.slot_count);r.addWidget(label("変更箇所","subtitle"),0,Qt.AlignmentFlag.AlignBottom);sm.addLayout(r)
+        self.stage_desc=label("ボタン・キー・入力シーケンスを自由に組み合わせられます。","subtitle",True);sm.addWidget(self.stage_desc);sl.addWidget(summary)
         main.addWidget(stage,1)
         # Right inspector, scrollable
         side,rl=card(margin=14,space=9);side.setMinimumWidth(330);side.setMaximumWidth(370)
         itop=row();self.selected_badge=label("R3","badge");itop.addWidget(self.selected_badge);self.inspector_title=label("割り当て設定","section");itop.addWidget(self.inspector_title);itop.addStretch();rl.addLayout(itop)
-        self.inspector_sub=label("Normal | 入力シーケンス","subtitle",True);rl.addWidget(self.inspector_sub)
+        self.inspector_sub=label("Normal | ゲームパッド","subtitle",True);rl.addWidget(self.inspector_sub)
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content=QWidget();content.setObjectName("formContent");form=QVBoxLayout(content);form.setContentsMargins(0,0,3,0);form.setSpacing(9)
         current,cl=card("inset",11,4);cl.addWidget(label("現在の出力","overline"));self.current_output=label("","section",True);cl.addWidget(self.current_output);form.addWidget(current)
@@ -213,7 +213,7 @@ class App(QMainWindow):
         for i,n in enumerate(MOD_NAMES):
             w=Check(n);w.toggled.connect(self.changed);self.mods.append(w);grid.addWidget(w,i//2,i%2)
         ml.addLayout(grid);form.addWidget(self.mods_wrap)
-        self.guard=Check("XHB切替時の誤爆防止");self.guard.setToolTip("切替完了前のABXY/十字入力を取り消します");form.addWidget(self.guard)
+        self.guard=Check("トリガー切替確認まで入力を抑制");self.guard.setToolTip("LT/RTのみのシーケンスで、無線応答前のABXY/十字キー入力を取り消します。改めて押してください。");form.addWidget(self.guard)
         self.help=label("","subtitle",True);form.addWidget(self.help);form.addStretch()
         scroll.setWidget(content);rl.addWidget(scroll,1)
         footer=row();footer.addWidget(button("標準に戻す",self.reset_binding,"ghost"));footer.addStretch();self.apply_button=button("適用する",self.apply,"primary");footer.addWidget(self.apply_button);rl.addLayout(footer)
@@ -266,12 +266,13 @@ class App(QMainWindow):
         self.list.setCurrentRow(self.button);self.list.scrollToItem(self.list.item(self.button));self.list.blockSignals(False)
         self.layer_buttons[self.layer].setChecked(True)
         self.layer_caption.setText(("通常操作","PL を保持","PR を保持","PL + PR を保持")[self.layer])
-        self.list_count.setText(f"22 ボタン  ·  {sum(b['kind'] in (3,4,5,6) for b in self.p[self.layer])} カスタム")
+        standard=defaults()
+        self.list_count.setText(f"22 ボタン  ·  {sum(b!=d for b,d in zip(self.p[self.layer],standard[self.layer]))} カスタム")
         self.profile_title.setText(self.profile_name+("  •" if self.modified else ""))
         self.front.setChecked(self.view=="front");self.back.setChecked(self.view=="back");self.top.setChecked(self.view=="top");self.update_diagram()
-        self.slot_count.setText("72" if self.profile_name.startswith("FF14") else "—")
-        self.stage_title.setText("FF14 ホットバー" if self.profile_name.startswith("FF14") else "カスタムプロファイル")
-        self.stage_desc.setText("XHB ＋ WXHB ＋ 背面レイヤー。個別変更後はゲーム側の設定と合わせて確認。" if self.profile_name.startswith("FF14") else "ゲームパッド・キーボード・レイヤーを組み合わせる。")
+        self.slot_count.setText(str(sum(b!=d for actual,base in zip(self.p,standard) for b,d in zip(actual,base))))
+        self.stage_title.setText("4 入力レイヤー")
+        self.stage_desc.setText("ゲームパッド・キーボード・入力シーケンスを組み合わせる。")
         self.load_binding();self.loading=False
     def load_binding(self):
         self.loading=True;b=self.p[self.layer][self.button];n=BUTTONS[self.button]
@@ -325,7 +326,9 @@ class App(QMainWindow):
         if not self.check_draft():return
         i=self.preset_combo.currentData()
         if not ask_replace(self,"現在の割り当てをプリセットで置き換えますか？"):return
-        self.p=defaults() if i==2 else ff14_preset(bool(i));self.profile_name="標準パッド" if i==2 else "FF14 · 72枠"+(" / L3・R3拡張" if i==1 else "")
+        self.apply_preset(i)
+    def apply_preset(self,i):
+        self.p=defaults() if i==2 else ff14_preset(bool(i));self.profile_name="標準プロファイル" if i==2 else "カスタムプロファイル"
         self.modified=True;self.layer=0;self.refresh();self.status_text("プリセット適用済み · 本体へは未保存")
     def load(self):
         if not self.check_draft():return
@@ -434,6 +437,21 @@ def make_app():
     q=QApplication.instance() or QApplication(sys.argv[:1]);q.setStyle("Fusion");q.setStyleSheet(STYLE);return q
 def smoke(q):
     w=App();w.show();q.processEvents()
+    # First launch must be a neutral standard profile, not a game preset.
+    assert w.p==defaults() and w.preset_combo.currentData()==2
+    assert w.kind.currentData()==2 and not w.guard.isChecked()
+    assert w.slot_count.text()=="0" and w.profile_title.text()=="標準プロファイル"
+    # Optional game presets still contain their original bindings, but only
+    # their selector entries carry game-specific branding.
+    for i in (0,1):
+        w.preset_combo.setCurrentIndex(w.preset_combo.findData(i))
+        w.apply_preset(i)
+        assert w.p==ff14_preset(bool(i))
+        assert w.profile_title.text().startswith("カスタムプロファイル")
+        assert int(w.slot_count.text())>0
+    w.preset_combo.setCurrentIndex(w.preset_combo.findData(2));w.apply_preset(2)
+    assert w.p==defaults() and w.slot_count.text()=="0"
+    w.preset_combo.setCurrentIndex(w.preset_combo.findData(0));w.apply_preset(0)
     assert w.kind.currentData()==SEQ and w.guard.isChecked() and not any(x.isChecked() for x in w.mods)
     assert len(w.diagram.hit)>10
     # Exercise the real controller hotspot instead of only changing the list.
@@ -464,6 +482,10 @@ def smoke(q):
 def capture_ui(q,path):
     out=Path(path);out.mkdir(parents=True,exist_ok=True)
     w=App();w.resize(1250,800);w.show();q.processEvents();w.grab().save(str(out/"9bitdo-studio-front.png"))
+    w.p[0][BUTTONS.index("PL")]["kind"]=4;w.p[0][BUTTONS.index("PR")]["kind"]=5
+    w.p[1][BUTTONS.index("A")]={"kind":3,"codes":[KEYS["F2"]],"gap":35,"mods":0}
+    w.p[0][BUTTONS.index("R3")]=seq(["+RT","-RT","+RT"],guard=True)
+    w.profile_name="カスタムプロファイル";w.refresh()
     w.set_layer(1);w.select_button(BUTTONS.index("A"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-pl.png"))
     w.set_layer(0);w.select_button(BUTTONS.index("PL"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-back.png"))
     w.set_view("top");w.select_button(BUTTONS.index("R4"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-top.png"))
@@ -473,7 +495,7 @@ if __name__=="__main__":
     if a.self_test:
         for swap in (False,True):
             p=ff14_preset(swap);assert decode(encode(p))==p
-        print("9BitDo editor: FF14 presets, sequence codec OK")
+        print("9BitDo editor: preset and sequence codec OK")
     else:
         q=make_app()
         if a.smoke_ui:smoke(q)

@@ -28,7 +28,7 @@ class Monitor:
         self.window.geometry("650x480");self.window.transient(parent)
         self.window.protocol("WM_DELETE_WINDOW",self.close)
         f=ttk.Frame(self.window,padding=12);f.pack(fill="both",expand=True)
-        ttk.Label(f,text="入力確認 • FF14を閉じ、このウィンドウにフォーカス",font=("TkDefaultFont",13)).pack(anchor="w")
+        ttk.Label(f,text="入力確認 • ゲームを閉じ、このウィンドウにフォーカス",font=("TkDefaultFont",13)).pack(anchor="w")
         row=ttk.Frame(f);row.pack(fill="x")
         ttk.Label(row,text="XInput Index").pack(side="left")
         self.index=tk.StringVar(value=str(next((i for i in range(4) if self.get(i,C.byref(State()))==0),0)))
