@@ -30,6 +30,10 @@ QPushButton#ghost:hover {{background:#28333d;color:{TEXT};}}
 QPushButton#segment {{padding:6px 12px;background:#1c242c;border-color:#303c48;color:{MUTED};}}
 QPushButton#segment:checked {{background:{ACCENT_DIM};color:{ACCENT};border-color:#43867d;}}
 QPushButton#segment:hover {{border-color:#64b2a8;}}
+QPushButton#mode {{padding:4px 3px;background:#242c35;border-color:#384653;color:{TEXT};font-size:11px;}}
+QPushButton#mode:checked {{background:{ACCENT_DIM};color:{ACCENT};border-color:#43867d;}}
+QPushButton#mode:hover {{border-color:#64b2a8;}}
+QPushButton#mode:disabled {{background:#1c2229;color:#5d6874;border-color:#28313a;}}
 QComboBox,QLineEdit,QSpinBox {{background:{INSET};border:1px solid #34424f;border-radius:7px;padding:7px 10px;min-height:19px;color:{TEXT};selection-background-color:#3e8c83;}}
 QComboBox:hover,QLineEdit:focus,QSpinBox:focus {{border:1px solid {ACCENT};}}
 QComboBox::drop-down {{subcontrol-origin:padding;subcontrol-position:top right;width:25px;border:0;}}

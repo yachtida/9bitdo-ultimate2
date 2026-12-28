@@ -11,12 +11,15 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QDialog,QWidget,QFrame,Q
 from profile import *
 from studio_widgets import *
 from controller_art import ControllerDiagram
+from binding_modes import MODES,MODE_LABELS,project,compile_mode,output_name,mode_summary
 
 KIND_LABELS=("通常レイヤーを継承","無効","ゲームパッド","キーボード","レイヤー PL","レイヤー PR","入力シーケンス")
 NAMES={"Select":"ビュー","Start":"メニュー","Square":"本体登録 ■","Home":"電源 / ホーム"}
 OP_LABELS=("Pad 押下","Pad 解放","キー押下","キー解放","修飾キー押下","修飾キー解放","待機")
 def describe(b):
     k=b["kind"]
+    summary=mode_summary(b)
+    if summary is not None:return summary
     if k==2:return " → ".join(BUTTONS[c] for c in b["codes"])
     if k==3:return " + ".join([n.replace("LCtrl","Ctrl").replace("LShift","Shift").replace("LAlt","Alt") for i,n in enumerate(MOD_NAMES) if b["mods"]&(1<<i)]+[KEY_NAMES.get(c,str(c)) for c in b["codes"]])
     if k==SEQ:return "  ".join(format_sequence(b["codes"]))
@@ -27,6 +30,8 @@ def select_combo(entries):
     c=Combo()
     for text,value in entries:c.addItem(text,value)
     return c
+def find_combo_data(combo,value):
+    return next((i for i in range(combo.count()) if combo.itemData(i)==value),-1)
 def show_error(parent,title,e):QMessageBox.critical(parent,title,str(e))
 def ask_replace(parent,text):
     return QMessageBox.question(parent,"確認",text,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
@@ -202,23 +207,45 @@ class App(QMainWindow):
         itop=row();self.selected_badge=label("R3","badge");itop.addWidget(self.selected_badge);self.inspector_title=label("割り当て設定","section");itop.addWidget(self.inspector_title);itop.addStretch();rl.addLayout(itop)
         self.inspector_sub=label("Normal | ゲームパッド","subtitle",True);rl.addWidget(self.inspector_sub)
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        content=QWidget();content.setObjectName("formContent");form=QVBoxLayout(content);form.setContentsMargins(0,0,3,0);form.setSpacing(9)
-        current,cl=card("inset",11,4);cl.addWidget(label("現在の出力","overline"));self.current_output=label("","section",True);cl.addWidget(self.current_output);form.addWidget(current)
-        form.addWidget(label("割り当ての種類","subtitle"));self.kind=select_combo([(name,i) for i,name in enumerate(KIND_LABELS)]);form.addWidget(self.kind)
+        content=QWidget();content.setObjectName("formContent");form=QVBoxLayout(content);form.setContentsMargins(0,0,3,0);form.setSpacing(5)
+        form.addWidget(label("動作モード","section"))
+        self.mode_group=QButtonGroup(self);self.mode_group.setExclusive(True);self.mode_buttons={}
+        mode_grid=QGridLayout();mode_grid.setHorizontalSpacing(5);mode_grid.setVerticalSpacing(5)
+        for i,(mode,name,tip) in enumerate(MODES):
+            b=button(name,lambda _,m=mode:self.choose_mode(m),"mode",True)
+            b.setToolTip(tip);b.setMinimumHeight(30);self.mode_group.addButton(b);self.mode_buttons[mode]=b
+            mode_grid.addWidget(b,i//3,i%3)
+        for col in range(3):mode_grid.setColumnStretch(col,1)
+        form.addLayout(mode_grid)
+        self.mode_help=label("","subtitle",True);form.addWidget(self.mode_help)
+        self.targets_wrap=QWidget();self.targets_wrap.setObjectName("formContent");tr=row(8);tr.setContentsMargins(0,0,0,0);self.targets_wrap.setLayout(tr)
+        self.target_wrap=QWidget();self.target_wrap.setObjectName("formContent");tv=QVBoxLayout(self.target_wrap);tv.setContentsMargins(0,0,0,0);tv.setSpacing(3)
+        self.target_label=label("出力ボタン","subtitle");tv.addWidget(self.target_label)
+        self.target_combo=Combo();tv.addWidget(self.target_combo);tr.addWidget(self.target_wrap,1)
+        self.second_wrap=QWidget();self.second_wrap.setObjectName("formContent");sv=QVBoxLayout(self.second_wrap);sv.setContentsMargins(0,0,0,0);sv.setSpacing(3)
+        self.second_label=label("2番目に押す","subtitle");sv.addWidget(self.second_label)
+        self.second_combo=select_combo([(BUTTONS[i],i) for i in sorted(PAD)]);sv.addWidget(self.second_combo);tr.addWidget(self.second_wrap,1)
+        form.addWidget(self.targets_wrap)
+        self.double_hold=Check("2回目をホールド");form.addWidget(self.double_hold);self.double_hold.toggled.connect(self.changed)
+        self.advanced_label=label("詳細の入力形式","subtitle");form.addWidget(self.advanced_label)
+        self.kind=select_combo([(name,i) for i,name in enumerate(KIND_LABELS)]);form.addWidget(self.kind)
         self.input_label=label("出力するボタン / キー","subtitle");form.addWidget(self.input_label)
         self.codes=QLineEdit();self.codes.setMinimumHeight(34);self.codes.setPlaceholderText("RT, LT");form.addWidget(self.codes)
         self.sequence_edit=button("タイムラインを編集  →",self.sequence_dialog,"primary");form.addWidget(self.sequence_edit)
-        self.gap_label=label("入力の間隔","subtitle");form.addWidget(self.gap_label);self.gap=Spin();self.gap.setRange(0,255);self.gap.setSuffix(" ms");form.addWidget(self.gap)
-        self.mods_wrap=QWidget();ml=QVBoxLayout(self.mods_wrap);ml.setContentsMargins(0,0,0,0);ml.setSpacing(6);ml.addWidget(label("修飾キー","subtitle"));grid=QGridLayout();self.mods=[]
+        self.gap_wrap=QWidget();self.gap_wrap.setObjectName("formContent");gr=row(8);gr.setContentsMargins(0,0,0,0);self.gap_wrap.setLayout(gr);self.gap_label=label("押下間隔","subtitle");gr.addWidget(self.gap_label,1);self.gap=Spin();self.gap.setRange(0,255);self.gap.setSuffix(" ms");self.gap.setMaximumWidth(112);gr.addWidget(self.gap);form.addWidget(self.gap_wrap)
+        self.mods_wrap=QWidget();self.mods_wrap.setObjectName("formContent");ml=QVBoxLayout(self.mods_wrap);ml.setContentsMargins(0,0,0,0);ml.setSpacing(6);ml.addWidget(label("同時に押す修飾キー","subtitle"));grid=QGridLayout();self.mods=[]
         for i,n in enumerate(MOD_NAMES):
             w=Check(n);w.toggled.connect(self.changed);self.mods.append(w);grid.addWidget(w,i//2,i%2)
         ml.addLayout(grid);form.addWidget(self.mods_wrap)
-        self.guard=Check("トリガー切替確認まで入力を抑制");self.guard.setToolTip("LT/RTのみのシーケンスで、無線応答前のABXY/十字キー入力を取り消します。改めて押してください。");form.addWidget(self.guard)
+        self.guard=Check("トリガー切替保護");self.guard.setToolTip("LT/RTのみのシーケンスで、無線応答前のABXY/十字キーを取り消します。改めて押してください。");form.addWidget(self.guard)
+        self.preview_card,pv=card("inset",9,4);pv.addWidget(label("ボタンを押したとき","overline"));self.preview=label("","section",True);pv.addWidget(self.preview)
+        self.preview_note=label("","subtitle",True);pv.addWidget(self.preview_note)
         self.help=label("","subtitle",True);form.addWidget(self.help);form.addStretch()
-        scroll.setWidget(content);rl.addWidget(scroll,1)
+        scroll.setWidget(content);rl.addWidget(scroll,1);rl.addWidget(self.preview_card)
         footer=row();footer.addWidget(button("標準に戻す",self.reset_binding,"ghost"));footer.addStretch();self.apply_button=button("適用する",self.apply,"primary");footer.addWidget(self.apply_button);rl.addLayout(footer)
         main.addWidget(side,0)
         self.kind.currentIndexChanged.connect(self.kind_changed);self.codes.textChanged.connect(self.changed);self.gap.valueChanged.connect(self.changed);self.guard.toggled.connect(self.changed)
+        self.target_combo.currentIndexChanged.connect(self.target_changed);self.second_combo.currentIndexChanged.connect(self.target_changed)
         foot=QFrame();foot.setObjectName("footer");f=row(10);f.setContentsMargins(19,10,19,10);foot.setLayout(f)
         f.addWidget(label("プロファイル","section"));f.addWidget(button("開く",self.load));f.addWidget(button("JSON保存",self.save));f.addWidget(button("バイナリ出力",self.export));f.addStretch()
         self.status=label("開発版  ·  本体書き込みは未検証","offline");f.addWidget(self.status);outer.addWidget(foot)
@@ -232,7 +259,7 @@ class App(QMainWindow):
         self.view_hint.setText("ボタンをクリックして割り当てを編集" if self.view=="front" else "背面から見た向き · 物理右側は画面左")
         self.diagram.set_state(self.view,BUTTONS[self.button],{BUTTONS[i]:x["kind"] for i,x in enumerate(self.p[self.layer])})
     def changed(self,*_):
-        if not self.loading:self.dirty=True;self.apply_button.setText("変更を適用")
+        if not self.loading:self.dirty=True;self.apply_button.setText("変更を適用");self.refresh_preview()
     def status_text(self,text):self.status.setText(text)
     def check_draft(self):
         if not self.dirty:return True
@@ -276,21 +303,84 @@ class App(QMainWindow):
         self.load_binding();self.loading=False
     def load_binding(self):
         self.loading=True;b=self.p[self.layer][self.button];n=BUTTONS[self.button]
-        self.selected_badge.setText(n);self.inspector_title.setText(NAMES.get(n,"割り当て設定"));self.inspector_sub.setText(f"{LAYERS[self.layer]}   /   {KIND_LABELS[b['kind']]}")
-        self.current_output.setText("本体機能を維持" if n in ("Home","Square") else describe(b))
-        self.kind.setCurrentIndex(b["kind"]);self.codes.setText(export_text(b));self.gap.setValue(b["gap"])
+        p=project(b);self.mode=p["mode"];self.legacy_combo=p.get("legacy",False)
+        self.selected_badge.setText(n);self.inspector_title.setText(NAMES.get(n,"割り当て設定"))
+        self.inspector_sub.setText(f"{LAYERS[self.layer]}   /   現在: "+("本体機能を維持" if n in ("Home","Square") else describe(b)))
+        self.load_raw(b);self.double_hold.setChecked(p.get("hold",True));self.populate_targets(self.mode,p.get("target"),p.get("second"))
+        self.mode_buttons[self.mode].setChecked(True)
+        self.set_controls();self.dirty=False;self.apply_button.setText("適用する");self.loading=False;self.refresh_preview()
+    def load_raw(self,b):
+        self.kind.setCurrentIndex(b["kind"]);self.codes.setText(export_text(b));self.gap.setMinimum(0);self.gap.setValue(b["gap"])
         self.guard.setChecked(b["kind"]==SEQ and bool(b["mods"]&SEQ_GUARD_FACE))
         for i,m in enumerate(self.mods):m.setChecked(b["kind"]==3 and bool(b["mods"]&(1<<i)))
-        self.set_controls(b["kind"]);self.dirty=False;self.apply_button.setText("適用する");self.loading=False
-    def set_controls(self,k):
-        reserved=self.button in (12,13)
-        self.kind.setEnabled(not reserved);self.apply_button.setEnabled(not reserved)
-        for w in (self.input_label,self.codes):w.setVisible(k in (2,3,SEQ) and not reserved)
-        self.sequence_edit.setVisible(k==SEQ and not reserved);self.gap_label.setVisible(k in (2,SEQ) and not reserved);self.gap.setVisible(k in (2,SEQ) and not reserved)
-        self.mods_wrap.setVisible(k==3 and not reserved);self.guard.setVisible(k==SEQ and not reserved)
+    def populate_targets(self,mode,target=None,second=None):
+        self.target_combo.clear()
+        pads=[(BUTTONS[i],("pad",i)) for i in sorted(PAD)]
+        keys=[(KEY_NAMES.get(i,f"HID キー {i}"),("key",i)) for i in sorted(KEY_NAMES)]
+        if target and isinstance(target,tuple) and target[0]=="key" and target[1] is not None and target[1] not in KEY_NAMES:
+            keys.append((f"HID キー {target[1]}",target))
+        if mode=="layer":items=[("PL · レイヤー 1",4),("PR · レイヤー 2",5)]
+        elif mode=="keyboard":items=[("修飾キーのみ",("key",None))]+keys
+        elif mode=="double":items=[(f"Pad · {name}",value) for name,value in pads]+[(f"Key · {name}",value) for name,value in keys]
+        else:items=pads
+        for name,value in items:self.target_combo.addItem(name,value)
+        default=target
+        if default is None:
+            default=4 if mode=="layer" else ("key",KEYS["F1"]) if mode=="keyboard" else ("pad",7 if mode in ("double","combo") else self.button if self.button in PAD else 0)
+        idx=find_combo_data(self.target_combo,default)
+        self.target_combo.setCurrentIndex(idx if idx>=0 else 0)
+        if mode=="combo":
+            self.second_combo.setCurrentIndex(self.second_combo.findData(second if second is not None else (6 if default!=("pad",6) else 7)))
+    def choose_mode(self,mode):
+        if self.loading or mode==self.mode:return
+        try:old=self.draft()
+        except Exception:old=self.p[self.layer][self.button]
+        self.loading=True;self.mode=mode;self.legacy_combo=False
+        op=project(old);target=op.get("target")
+        if mode=="advanced":
+            b=old if old["kind"] in (2,3,SEQ) else seq(["+RT","-RT","+RT"])
+            self.load_raw(b)
+        else:
+            self.gap.setValue(35);self.guard.setChecked(False);self.double_hold.setChecked(True)
+            for m in self.mods:m.setChecked(False)
+            if not isinstance(target,tuple) or (mode in ("normal","combo") and target[0]!="pad") or (mode=="keyboard" and target[0]!="key") or (mode=="double" and target[1] is None):target=None
+            if mode=="layer":target=None
+            self.populate_targets(mode,target)
+        self.set_controls();self.loading=False;self.changed()
+    def guard_allowed(self):
+        if self.mode=="advanced":return self.kind.currentData()==SEQ
+        t=self.target_combo.currentData()
+        if self.mode not in ("double","combo") or not isinstance(t,tuple) or t[0]!="pad" or t[1] not in (6,7):return False
+        return self.mode=="double" or self.second_combo.currentData() in (6,7) and not self.legacy_combo
+    def target_changed(self,*_):
+        if self.loading:return
+        self.loading=True
+        allowed=self.guard_allowed();self.guard.setVisible(allowed)
+        if not allowed:self.guard.setChecked(False)
+        self.loading=False;self.changed()
+    def set_controls(self):
+        mode=self.mode;k=self.kind.currentData();advanced=mode=="advanced";reserved=self.button in (12,13)
+        for m,b in self.mode_buttons.items():
+            b.setEnabled(not reserved and (m!="inherit" or self.layer!=0) and (m!="layer" or self.layer==0))
+        self.apply_button.setEnabled(not reserved)
+        has_target=mode in ("normal","combo","double","keyboard","layer") and not reserved
+        self.targets_wrap.setVisible(has_target);self.target_wrap.setVisible(has_target)
+        self.target_label.setText("1番目に押す" if mode=="combo" else "切り替えるレイヤー" if mode=="layer" else "出力キー" if mode=="keyboard" else "2回押すボタン / キー" if mode=="double" else "出力ボタン")
+        self.second_wrap.setVisible(mode=="combo" and not reserved)
+        self.double_hold.setVisible(mode=="double" and not reserved)
+        for w in (self.advanced_label,self.kind):w.setVisible(advanced and not reserved)
+        for w in (self.input_label,self.codes):w.setVisible(advanced and k in (2,3,SEQ) and not reserved)
+        self.sequence_edit.setVisible(advanced and k==SEQ and not reserved)
+        timing=mode in ("combo","double") or advanced and k in (2,SEQ)
+        self.gap_wrap.setVisible(timing and not reserved)
+        self.gap.setMinimum(1 if self.legacy_combo else 10 if mode in ("combo","double") else 0)
+        self.mods_wrap.setVisible((mode=="keyboard" or advanced and k==3) and not reserved)
+        self.guard.setVisible(self.guard_allowed() and not reserved)
         self.input_label.setText("シーケンス（詳細はタイムライン）" if k==SEQ else "出力するキー / ボタン")
-        self.codes.setPlaceholderText("+RT, -RT, +RT" if k==SEQ else "1, F2" if k==3 else "RT, LT")
-        self.help.setText("電源・本体登録は標準機能のままです。" if reserved else "物理ボタンを離すまで最後の入力を保持。途中で離すとキャンセルされます。" if k==SEQ else "押している間だけPCキーを送信。通常パッド入力は抑制されます。" if k==3 else "このボタンを押している間だけ対象レイヤーを使用します。" if k in (4,5) else "指定した順番でボタンを押し、物理ボタンを離すまで保持。" if k==2 else "通常レイヤーの設定を継承します。" if k==0 else "このボタンの出力を抑制します。")
+        self.help.setText("電源・本体登録は標準機能のままです。" if reserved else "")
+        self.help.setVisible(reserved)
+        self.mode_help.setText(next(t for m,_,t in MODES if m==mode));self.mode_help.setVisible(advanced and not reserved)
+        self.preview_card.setVisible(not reserved)
     def kind_changed(self,_):
         k=self.kind.currentData()
         if self.loading:return
@@ -298,12 +388,43 @@ class App(QMainWindow):
         self.codes.setText("+RT, -RT, +RT" if k==SEQ else BUTTONS[self.button] if k==2 and self.button in PAD else "A" if k==2 else "1" if k==3 else "")
         self.gap.setValue(35);self.guard.setChecked(False)
         for m in self.mods:m.setChecked(False)
-        self.set_controls(k);self.loading=False;self.changed()
+        self.set_controls();self.loading=False;self.changed()
     def draft(self):
+        if not self.dirty and not self.loading:return self.p[self.layer][self.button]
+        if self.mode!="advanced":
+            mods=sum(1<<i for i,m in enumerate(self.mods) if m.isChecked())
+            return compile_mode(self.mode,self.target_combo.currentData(),self.second_combo.currentData(),
+                                self.gap.value(),mods,self.guard.isChecked() and self.guard_allowed(),self.legacy_combo,self.double_hold.isChecked())
         k=self.kind.currentData();tokens=[x.strip() for x in self.codes.text().split(",") if x.strip()]
         codes=[BUTTONS.index(x) for x in tokens] if k==2 else [KEYS[x] if x in KEYS else int(x,0) for x in tokens] if k==3 else parse_sequence(tokens) if k==SEQ else []
         mods=sum(1<<i for i,m in enumerate(self.mods) if m.isChecked()) if k==3 else SEQ_GUARD_FACE if k==SEQ and self.guard.isChecked() else 0
         return {"kind":k,"codes":codes,"gap":self.gap.value(),"mods":mods}
+    def refresh_preview(self):
+        if self.button in (12,13):return
+        try:
+            b=self.draft();p=project(b);m=p["mode"]
+            if m=="double":
+                name=output_name(p["target"]);hold=p.get("hold",True);self.preview.setText(f"{name} 押す → 離す → {name} "+("保持" if hold else "押す → 離す"))
+                note="2回目はボタンを離すまで保持。繰り返しません。" if hold else "2回押したら終了。押し続けても繰り返しません。"
+            elif m=="combo":
+                self.preview.setText(f"{output_name(p['target'])} → {BUTTONS[p['second']]} → 両方保持")
+                note="指定した順序で押し、物理ボタンを離すと両方解放。"
+            elif m in ("normal","keyboard"):
+                self.preview.setText(describe(b));note="物理ボタンを押している間だけ出力。"
+            elif m=="layer":
+                self.preview.setText(describe(b));note="押している間だけレイヤーが切り替わります。"
+            elif m=="inherit":
+                self.preview.setText(describe(self.p[0][self.button]));note="通常レイヤーの割り当てを使用します。"
+            elif m=="disabled":
+                self.preview.setText("出力なし");note="このボタンを押しても出力しません。"
+            else:
+                self.preview.setText(describe(b));note="詳細設定で動作を変更できます。"
+            self.preview_note.setText(note);self.preview.setStyleSheet("")
+            # Validate against the current layer and reserved-button constraints.
+            test=[list(layer) for layer in self.p];test[self.layer][self.button]=b;validate(test)
+            self.apply_button.setEnabled(True)
+        except Exception as e:
+            self.preview.setText(str(e));self.preview.setStyleSheet("color:#e5a974;");self.preview_note.setText("入力を確認してください。");self.apply_button.setEnabled(False)
     def assign(self,b):
         old=self.p[self.layer][self.button];self.p[self.layer][self.button]=b
         try:validate(self.p)
@@ -320,7 +441,7 @@ class App(QMainWindow):
         if self.button in (12,13):return
         try:
             b=self.draft()
-            c=b["codes"] if b["kind"]==SEQ else [];d=SequenceDialog(self,c,max(10,b["gap"]),self.guard.isChecked(),self.assign);area=self.screen().availableGeometry();d.resize(min(860,area.width()-12),max(d.minimumHeight(),min(710,area.height()-36)));d.exec()
+            c=b["codes"] if b["kind"]==SEQ else [];d=SequenceDialog(self,c,max(10,b["gap"]),bool(b["mods"]&SEQ_GUARD_FACE) if b["kind"]==SEQ else False,self.assign);area=self.screen().availableGeometry();d.resize(min(860,area.width()-12),max(d.minimumHeight(),min(710,area.height()-36)));d.exec()
         except Exception as e:show_error(self,"シーケンス編集",e)
     def preset(self):
         if not self.check_draft():return
@@ -441,6 +562,35 @@ def smoke(q):
     assert w.p==defaults() and w.preset_combo.currentData()==2
     assert w.kind.currentData()==2 and not w.guard.isChecked()
     assert w.slot_count.text()=="0" and w.profile_title.text()=="標準プロファイル"
+    assert w.mode=="normal" and w.mode_buttons["normal"].isChecked()
+    assert w.target_combo.currentData()==("pad",BUTTONS.index("R3"))
+    from PySide6.QtTest import QTest
+    def mode_click(m):
+        QTest.mouseClick(w.mode_buttons[m],Qt.MouseButton.LeftButton);q.processEvents();assert w.mode==m,m
+    def target_choice(t):
+        idx=find_combo_data(w.target_combo,t);assert idx>=0,t
+        w.target_combo.setCurrentIndex(idx);q.processEvents()
+    def apply_click():
+        assert w.apply_button.isEnabled(),w.preview.text()
+        QTest.mouseClick(w.apply_button,Qt.MouseButton.LeftButton);q.processEvents()
+    r3=BUTTONS.index("R3")
+    mode_click("double");target_choice(("pad",7));w.double_hold.setChecked(True);w.gap.setValue(60);w.guard.setChecked(True)
+    assert "保持" in w.preview.text() and "RT" in w.preview.text()
+    apply_click();assert w.p[0][r3]==seq(["+RT","-RT","+RT"],60,True)
+    w.double_hold.setChecked(False);apply_click();assert w.p[0][r3]==seq(["+RT","-RT","+RT","-RT"],60,True)
+    mode_click("combo");target_choice(("pad",7));w.second_combo.setCurrentIndex(w.second_combo.findData(6));apply_click()
+    assert w.p[0][r3]==seq(["+RT","+LT"])
+    target_choice(("pad",6));w.second_combo.setCurrentIndex(w.second_combo.findData(7));apply_click()
+    assert w.p[0][r3]==seq(["+LT","+RT"])
+    mode_click("normal");target_choice(("pad",0));apply_click();assert w.p[0][r3]["codes"]==[0]
+    mode_click("keyboard");target_choice(("key",KEYS["F2"]));w.mods[0].setChecked(True);apply_click();assert w.p[0][r3]["kind"]==3 and w.p[0][r3]["mods"]==1
+    mode_click("double");target_choice(("key",KEYS["F3"]));apply_click();assert w.p[0][r3]==seq(["+K:F3","-K:F3","+K:F3"])
+    mode_click("layer");target_choice(5);apply_click();assert w.p[0][r3]["kind"]==5
+    mode_click("disabled");apply_click();assert w.p[0][r3]["kind"]==1
+    w.set_layer(1);assert w.mode=="inherit" and not w.mode_buttons["layer"].isEnabled()
+    mode_click("normal");target_choice(("pad",1));apply_click();mode_click("inherit");apply_click();assert w.p[1][r3]["kind"]==0
+    w.set_layer(0);w.select_button(BUTTONS.index("Square"));assert not w.apply_button.isEnabled() and not w.mode_buttons["normal"].isEnabled()
+    w.select_button(r3)
     # Optional game presets still contain their original bindings, but only
     # their selector entries carry game-specific branding.
     for i in (0,1):
@@ -485,7 +635,8 @@ def capture_ui(q,path):
     w.p[0][BUTTONS.index("PL")]["kind"]=4;w.p[0][BUTTONS.index("PR")]["kind"]=5
     w.p[1][BUTTONS.index("A")]={"kind":3,"codes":[KEYS["F2"]],"gap":35,"mods":0}
     w.p[0][BUTTONS.index("R3")]=seq(["+RT","-RT","+RT"],guard=True)
-    w.profile_name="カスタムプロファイル";w.refresh()
+    w.p[0][BUTTONS.index("R4")]=seq(["+RT","+LT"],guard=True)
+    w.profile_name="カスタムプロファイル";w.refresh();q.processEvents();w.grab().save(str(out/"9bitdo-studio-double.png"))
     w.set_layer(1);w.select_button(BUTTONS.index("A"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-pl.png"))
     w.set_layer(0);w.select_button(BUTTONS.index("PL"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-back.png"))
     w.set_view("top");w.select_button(BUTTONS.index("R4"));q.processEvents();w.grab().save(str(out/"9bitdo-studio-top.png"))
