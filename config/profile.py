@@ -6,7 +6,7 @@ KINDS=("Inherit","Disabled","Pad chord","Keyboard chord","Layer PL","Layer PR")
 HEADER=struct.Struct("<4sHHI")
 RECORD=struct.Struct("<BBBB16B")
 MAGIC=b"U2WL"
-PAD=set(range(18))-{12}
+PAD=set(range(18))-{12,13}
 def defaults():
     return [[{"kind":2,"codes":[i],"gap":35,"mods":0} if l==0 and i in PAD else {"kind":1 if l==0 else 0,"codes":[],"gap":35,"mods":0} for i in range(22)] for l in range(4)]
 def validate(p):
@@ -15,7 +15,7 @@ def validate(p):
         for i,b in enumerate(layer):
             k=b["kind"]; c=b["codes"]; g=b["gap"]; m=b["mods"]
             if not all(type(x) is int for x in [k,g,m,*c]) or k not in range(6) or not 0<=g<=255 or not 0<=m<=255: raise ValueError("Invalid numeric value")
-            if (l==0 and k==0) or (i==12 and (k not in (0,1) or l==0 and k!=1)): raise ValueError("Reserved Square / base layer mapping")
+            if (l==0 and k==0) or (i in (12,13) and (k not in (0,1) or l==0 and k!=1)): raise ValueError("Reserved Square/Home or base layer mapping")
             if k==2:
                 if not 1<=len(c)<=16 or len(set(c))!=len(c) or any(x not in PAD for x in c) or m or (len(c)>1 and not g): raise ValueError("Invalid ordered pad chord")
             elif k==3:

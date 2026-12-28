@@ -7,11 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: C input engine
+      - name: C input engine and radio protocol
         run: |
-          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined core/remap.c tests/test_remap.c -o remap-test
-          ./remap-test
-      - name: Profile codec and editor syntax
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined core/remap.c tests/test_remap.c -o /tmp/remap-test
+          /tmp/remap-test
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_keyboard_rf.c -o /tmp/rf-test
+          /tmp/rf-test
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_raw_bridge.c -o /tmp/raw-test
+          /tmp/raw-test
+      - name: Profile codec, editor and offline builder syntax
         run: |
           python3 tests/test_profile.py
-          python3 -m py_compile config/profile.py config/editor.py
+          python3 -m py_compile config/profile.py config/editor.py firmware/controller/build.py firmware/receiver/build.py

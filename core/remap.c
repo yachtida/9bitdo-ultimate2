@@ -2,7 +2,7 @@
 #include <string.h>
 #define BIT(i) (UINT32_C(1) << (i))
 #define MASK ((UINT32_C(1)<<U2W_BUTTONS)-1)
-static bool pad_code(uint8_t n) { return n <= RIGHT && n != STAR; } /* Star is reserved for on-pad registration. */
+static bool pad_code(uint8_t n) { return n <= RIGHT && n != STAR && n != HOME; } /* Star is reserved for on-pad registration. */
 void profile_init(Profile *p) {
   memset(p,0,sizeof(*p));
   for (uint8_t b=0;b<U2W_BUTTONS;b++) {
@@ -14,7 +14,7 @@ bool profile_valid(const Profile *p) {
   for(uint8_t l=0;l<U2W_LAYERS;l++) for(uint8_t b=0;b<U2W_BUTTONS;b++) {
     const Binding *a=&p->map[l][b];
     if(a->kind>LAYER_PR||a->length>U2W_CHORD_MAX|| (l==0&&a->kind==INHERIT)) return false;
-    if (b==STAR && (l==0 ? a->kind!=DISABLED : (a->kind!=DISABLED&&a->kind!=INHERIT))) return false;
+    if ((b==STAR||b==HOME) && (l==0 ? a->kind!=DISABLED : (a->kind!=DISABLED&&a->kind!=INHERIT))) return false;
     if(a->kind==PAD_CHORD){
       uint32_t seen=0;
       if(!a->length||a->modifiers||(a->length>1&&!a->gap_ms)) return false;
