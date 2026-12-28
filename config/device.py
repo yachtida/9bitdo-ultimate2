@@ -11,6 +11,7 @@ SLOT=0x0302  # XInput mode 3, third stock profile
 BASE=0x3000  # fourth macro, physical 0x6b000 verified from v1.10
 AREA=4096
 JOURNAL=1792
+READ_ATTEMPTS=3
 def crc16(data):
     c=0xffff
     for b in data:
@@ -32,12 +33,15 @@ class Transport:
     def request(self,packet,cmd,offset=None,timeout=3):
         if self.hid.write(packet)<len(packet):raise IOError("short HID write")
         end=time.monotonic()+timeout
+        mismatches=0;last=None
         while time.monotonic()<end:
             r=bytes(self.hid.read(64,max(1,int((end-time.monotonic())*1000))))
-            if len(r)<18 or r[:2]!=b"\x02\x04" or struct.unpack_from("<HH",r,2)!=(4,cmd):continue
-            if offset is not None and struct.unpack_from("<I",r,14)[0]!=offset:continue
+            if not r:continue
+            if len(r)<18 or r[:2]!=b"\x02\x04" or struct.unpack_from("<HH",r,2)!=(4,cmd) or (offset is not None and struct.unpack_from("<I",r,14)[0]!=offset):
+                mismatches+=1;last=r[:18].hex();continue
             n=struct.unpack_from("<H",r,6)[0];return n,r[18:18+min(n,46)]
-        raise TimeoutError(f"no matching reply for command {cmd:#06x}")
+        where="" if offset is None else f", offset={offset:#06x}"
+        raise TimeoutError(f"no matching reply for command {cmd:#06x}{where}, unmatched={mismatches}, last={last or 'none'}")
 class Device:
     def __init__(self,transport=None):self.t=transport or Transport()
     def close(self):self.t.close()
@@ -49,8 +53,17 @@ class Device:
         out=bytearray()
         while len(out)<size:
             o=base+len(out);want=min(chunk,size-len(out))
-            n,d=self.t.request(frame(cmd,sub,total=size,offset=o,length=want),cmd,o)
-            if n!=want or len(d)!=want:raise IOError("short config read")
+            packet=frame(cmd,sub,total=size,offset=o,length=want)
+            # A lost RF response must not abort a long, read-only transfer.
+            # Retry only the same read; never automatically retry flash writes.
+            for attempt in range(READ_ATTEMPTS):
+                try:
+                    n,d=self.t.request(packet,cmd,o)
+                    if n!=want or len(d)!=want:raise IOError(f"short config read {cmd:#06x} offset={o:#06x}: {n}/{want}")
+                    break
+                except (TimeoutError,IOError) as ex:
+                    if attempt+1==READ_ATTEMPTS:raise IOError(f"read failed after {READ_ATTEMPTS} attempts: {ex}") from ex
+                    time.sleep(0.05)
             out+=d
         return bytes(out)
     def slot(self):return self.read_bytes(0x102,SLOT,BASE,AREA)
@@ -75,31 +88,53 @@ class Device:
         return decode_with_journal(raw)
     def save(self,p,backup:Path):
         raw=encode(validate(p))
-        self._guard()
-        previous=self.slot()
-        # Never erase an unknown existing macro, even if currently disabled.
-        if previous!=b"\xff"*AREA:
-            try:decode(previous[:HEADER.size+4*22*RECORD.size])
-            except Exception as ex:raise RuntimeError("Reserved slot contains unknown data. No writes.") from ex
-        with backup.open("xb") as f:f.write(previous)
-        self._guard()  # recheck after backup, immediately before write
-        self._set_reports(False)
+        stage="保存前の安全確認（書き込みなし）"
         try:
-            erase=(b"\x81\x04"+struct.pack("<HHIII",0x104,SLOT,AREA,0,BASE)).ljust(64,b"\0")
-            self.t.request(erase,0x104,BASE,timeout=5)
-            target=raw.ljust((len(raw)+31)//32*32,b"\xff")
-            body=b"\xff"*HEADER.size+target[HEADER.size:]
-            for off in range(0,len(body),32):
-                self._write_chunk(BASE+off,body[off:off+32],BASE+len(body))
-            # Commit header last: interruption leaves invalid/empty profile, not partial active maps.
-            self._write_chunk(BASE,target[:32],BASE+len(body))
+            self._guard()
+            stage="保存前のバックアップ読み取り（書き込みなし）"
+            previous=self.slot()
+            # Never erase an unknown existing macro, even if currently disabled.
+            if previous!=b"\xff"*AREA:
+                try:decode(previous[:HEADER.size+4*22*RECORD.size])
+                except Exception as ex:raise RuntimeError("Reserved slot contains unknown data. No writes.") from ex
+            with backup.open("xb") as f:f.write(previous)
+            stage="書き込み直前の安全確認（書き込みなし）"
+            self._guard()
+            stage="入力レポート停止（書き込みなし）"
+            write_error=None
+            try:
+                self._set_reports(False)
+                stage="保存領域の消去（バックアップ済み、再保存せず確認）"
+                erase=(b"\x81\x04"+struct.pack("<HHIII",0x104,SLOT,AREA,0,BASE)).ljust(64,b"\0")
+                self.t.request(erase,0x104,BASE,timeout=5)
+                stage="設定の書き込み（バックアップ済み、再保存せず確認）"
+                target=raw.ljust((len(raw)+31)//32*32,b"\xff")
+                body=b"\xff"*HEADER.size+target[HEADER.size:]
+                for off in range(0,len(body),32):
+                    self._write_chunk(BASE+off,body[off:off+32],BASE+len(body))
+                # Commit header last: interruption leaves invalid/empty profile, not partial active maps.
+                self._write_chunk(BASE,target[:32],BASE+len(body))
+            except Exception as ex:
+                write_error=ex
+                raise
+            finally:
+                # Even a lost report-disable ACK may have stopped reports.
+                # Always attempt to re-enable; don't hide the original error.
+                try:self._set_reports(True)
+                except Exception as ex:
+                    if write_error is None:
+                        stage="入力レポート再開（バックアップ済み、再保存せず確認）"
+                        raise
+                    raise RuntimeError(f"{write_error}; 入力レポート再開も失敗: {ex}") from write_error
+            stage="保存後の読み戻し照合（書き込み済み、再保存せず確認）"
             expected=target.ljust(AREA,b"\xff")
             if self.slot()!=expected:raise IOError("Profile verification failed; previous slot backup saved.")
+            stage="保存内容一致・本体への反映確認"
             status=self.probe(reload=True)
-        finally:
-            self._set_reports(True)
-        if status["busy"]:raise RuntimeError("Saved and verified, but reload requires neutral controller or power cycle.")
-        return status
+            if status["busy"]:raise RuntimeError("Saved and verified, but reload requires neutral controller or power cycle.")
+            return status
+        except Exception as ex:
+            raise RuntimeError(f"{stage}: {ex}") from ex
     def _write_chunk(self,offset,data,total):
         n,_=self.t.request(frame(0x103,SLOT,data,total,offset),0x103,offset)
         if n!=len(data):raise IOError("short macro write")
@@ -115,3 +150,4 @@ def decode_with_journal(raw):
         try:validate(p)
         except ValueError:p[0][r[4]]=old
     return p
+

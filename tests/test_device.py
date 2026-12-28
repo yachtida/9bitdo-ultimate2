@@ -5,7 +5,7 @@ from device import *
 from profile import defaults,ff14_preset
 class Fake:
     def __init__(self,probe=True):
-        self.cap=probe;self.mem=bytearray(b"\xff"*AREA);self.cfg=bytearray(1592);self.writes=0;self.commands=[]
+        self.cap=probe;self.mem=bytearray(b"\xff"*AREA);self.cfg=bytearray(1592);self.writes=0;self.commands=[];self.reports=True
     def close(self):pass
     def request(self,p,cmd,offset=None,timeout=3):
         c,sub,n,crc,total,off=struct.unpack_from("<HHHHII",p,2)
@@ -28,7 +28,7 @@ class Fake:
                 self.mem[off-BASE+i]&=x
                 assert self.mem[off-BASE+i]==x
             self.writes+=1;return n,b""
-        if c==7:return 0,b""
+        if c==7:self.reports=bool(sub);return 0,b""
         raise AssertionError(c)
 with tempfile.TemporaryDirectory() as d:
     p=ff14_preset()
@@ -36,11 +36,12 @@ with tempfile.TemporaryDirectory() as d:
     path=Path(d)/"backup.bin";dev.save(p,path)
     assert path.read_bytes()==b"\xff"*AREA
     assert decode_with_journal(t.mem)==p
-    assert t.commands[-2][:2]==(CID,1) and t.commands[-1][:2]==(7,1)
+    assert t.commands[-1][:2]==(CID,1) and t.reports
+    assert t.commands.index((7,1,0))<len(t.commands)-128
     # Non-custom firmware never reaches write.
     t=Fake(False)
     try:Device(t).save(p,Path(d)/"no.bin")
-    except TimeoutError:pass
+    except RuntimeError as ex:assert "書き込みなし" in str(ex)
     else:raise AssertionError()
     assert not t.writes
     # Active or unknown macro sector cannot be erased.
@@ -54,4 +55,45 @@ with tempfile.TemporaryDirectory() as d:
     except RuntimeError:pass
     else:raise AssertionError()
     assert not t.writes
+    class Loss(Fake):
+        def __init__(self,phase,permanent=False):
+            super().__init__();self.phase=phase;self.permanent=permanent;self.lost=0
+        def request(self,p,cmd,offset=None,timeout=3):
+            active=(cmd==0x102 and offset==BASE+96 and (bool(self.writes)==(self.phase=="verify")))
+            if active and (self.permanent or self.lost<2):
+                self.lost+=1;raise TimeoutError(f"loss at {offset:#x}")
+            return super().request(p,cmd,offset,timeout)
+    for phase in ("backup","verify"):
+        t=Loss(phase);Device(t).save(p,Path(d)/f"retry-{phase}.bin")
+        assert t.lost==2 and t.reports and decode_with_journal(t.mem)==p
+        t=Loss(phase,True)
+        path=Path(d)/f"permanent-{phase}.bin"
+        try:Device(t).save(p,path)
+        except RuntimeError as ex:
+            assert "3 attempts" in str(ex) and "0x3060" in str(ex)
+            assert ("バックアップ読み取り" if phase=="backup" else "読み戻し照合") in str(ex)
+        else:raise AssertionError()
+        assert t.lost==3 and t.reports and path.exists()==(phase=="verify")
+        assert bool(t.writes)==(phase=="verify")
+    class LostWrite(Fake):
+        def request(self,p,cmd,offset=None,timeout=3):
+            result=super().request(p,cmd,offset,timeout)
+            if cmd==0x103:raise TimeoutError("write ACK lost")
+            return result
+    t=LostWrite()
+    try:Device(t).save(p,Path(d)/"lost-write.bin")
+    except RuntimeError as ex:assert "設定の書き込み" in str(ex)
+    else:raise AssertionError()
+    assert t.reports and sum(c==0x103 for c,_,_ in t.commands)==1
+    class LostDisable(Fake):
+        def request(self,p,cmd,offset=None,timeout=3):
+            result=super().request(p,cmd,offset,timeout)
+            if cmd==7 and not self.reports:raise TimeoutError("disable ACK lost")
+            return result
+    t=LostDisable()
+    try:Device(t).save(p,Path(d)/"lost-disable.bin")
+    except RuntimeError as ex:assert "書き込みなし" in str(ex)
+    else:raise AssertionError()
+    assert t.reports and not t.writes
 print("device simulator: capability/slot guard, backup, header-last save, full readback passed")
+
