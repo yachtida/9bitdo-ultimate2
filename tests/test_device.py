@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,"config")
 from device import *
-from profile import defaults,ff14_preset
+from profile import defaults,ff14_preset,BUTTONS
 class Fake:
     def __init__(self,probe=True):
         self.cap=probe;self.mem=bytearray(b"\xff"*AREA);self.cfg=bytearray(1592);self.writes=0;self.commands=[];self.reports=True
@@ -14,7 +14,9 @@ class Fake:
         self.commands.append((c,sub,off))
         if c==CID:
             if not self.cap:raise TimeoutError()
-            return 12,b"9B2W"+bytes([VERSION,1,int(self.mem[:4]==b"U2WL"),0,0,7,0,1])
+            try:decode(bytes(self.mem[:PROFILE_SIZE]));valid=1
+            except (ValueError,struct.error):valid=0
+            return 12,b"9B2W"+bytes([VERSION,1,valid,0,0,7,0,1])
         if c==2:return n,bytes(self.cfg[off:off+n])
         if c==0x102:
             assert sub==SLOT
@@ -23,7 +25,7 @@ class Fake:
             assert sub==SLOT and off==BASE and n==AREA
             self.mem[:]=b"\xff"*AREA;self.writes+=1;return n,b""
         if c==0x103:
-            assert sub==SLOT and BASE<=off<BASE+AREA
+            assert sub==SLOT and BASE<=off<BASE+AREA and n==SLOT_CHUNK
             d=p[18:18+n];assert crc16(d)==crc
             for i,x in enumerate(d):
                 self.mem[off-BASE+i]&=x
@@ -37,7 +39,7 @@ with tempfile.TemporaryDirectory() as d:
     path=Path(d)/"backup.bin";dev.save(p,path)
     assert path.read_bytes()==b"\xff"*AREA
     assert decode_with_journal(t.mem)==p
-    assert t.commands[-1][:2]==(CID,1) and t.reports
+    assert (CID,1,0) in t.commands and t.commands[-1][:2]==(CID,0) and t.reports
     assert t.commands.index((7,1,0))<len(t.commands)-128
     # A normal save needs no caller-supplied path. Preserve each previous
     # profile, including a second save in the same second.
@@ -62,6 +64,35 @@ with tempfile.TemporaryDirectory() as d:
         try:Device(t).save(p)
         except RuntimeError as ex:assert "書き込みなし" in str(ex)
         else:raise AssertionError()
+        assert not t.writes
+    # Regression: actual diagnostic shape (known sample's intact header
+    # and corrupt final bytes of 32-byte chunks). Only explicit repair,
+    # stable read and verified prior local backup may erase that slot.
+    oldsample=ff14_preset()
+    for name in ("L4","R4"):oldsample[0][BUTTONS.index(name)]["gap"]=10
+    clean=encode(oldsample).ljust(AREA,b"\xff")
+    damage=bytearray(clean);damage[734]=1;damage[735]=0;damage[990]=1
+    assert damaged_sample_match(bytes(damage))
+    with patch("device.backup_directory",return_value=automatic):
+        t=Fake();t.mem[:]=damage
+        try:Device(t).save(p)
+        except KnownSlotDamage:pass
+        else:raise AssertionError("missing explicit repair confirmation")
+        assert not t.writes
+        result=Device(t).save(p,repair=True)
+        assert Path(result["backup_path"]).read_bytes()==damage
+        assert decode_with_journal(t.mem)==p and result["valid"]
+        bad=bytearray(damage);bad[100]^=1
+        t=Fake();t.mem[:]=bad
+        try:Device(t).save(p,repair=True)
+        except RuntimeError:pass
+        else:raise AssertionError("unknown sector erased")
+        assert not t.writes
+    with patch("device.backup_directory",return_value=Path(d)/"missing-backups"):
+        t=Fake();t.mem[:]=damage
+        try:Device(t).save(p,repair=True)
+        except RuntimeError:pass
+        else:raise AssertionError("repaired without valid local backup")
         assert not t.writes
     # Non-custom firmware never reaches write.
     t=Fake(False)
@@ -121,5 +152,6 @@ with tempfile.TemporaryDirectory() as d:
     else:raise AssertionError()
     assert t.reports and not t.writes
 print("device simulator: capability/slot guard, backup, header-last save, full readback passed")
+
 
 

@@ -488,12 +488,16 @@ class App(QMainWindow):
         if not self.check_draft():return
         try:
             payload=decode(encode(self.p))
-            def action():
+            from device import KnownSlotDamage
+            def action(repair=False):
                 from device import Device
                 d=Device()
-                try:return d.save(payload)
+                try:return d.save(payload,**({"repair":True} if repair else {}))
                 finally:d.close()
-            result=run_device(self,"自動バックアップ・本体保存・読み戻し照合中…",action)
+            try:result=run_device(self,"自動バックアップ・本体保存・読み戻し照合中…",action)
+            except KnownSlotDamage:
+                if not ask_replace(self,"既知の設定データ破損が確認されました。純正バックアップは保持し、現在の破損した設定領域を別のファイルに保存してから、表示中の設定で復旧します。ファームウェアは変更しません。続行しますか？"):return
+                result=run_device(self,"破損設定のバックアップ・復旧・読み戻し照合中…",lambda:action(True))
             self.modified=False;self.refresh()
             self.connection.setText("●  本体設定を確認")
             self.status_text("本体保存済み · 自動バックアップ済み")

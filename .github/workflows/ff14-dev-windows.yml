@@ -47,6 +47,7 @@ jobs:
           python tests/test_xinput_check.py
           python config/editor.py --self-test
           python diagnostics/slot_inspect.py --self-test
+          python diagnostics/slot_repair.py --self-test
       - name: Package editor, guarded installers and diagnostics
         run: |
           python -m PyInstaller --clean --onefile --windowed --name 9bitdo-editor config/editor.py
@@ -55,6 +56,7 @@ jobs:
           python -m PyInstaller --clean --onefile --console --name 9bitdo-receiver-qualification tools/receiver_install.py
           python -m PyInstaller --clean --onefile --console --name 9bitdo-controller-qualification tools/controller_install.py
           python -m PyInstaller --clean --onefile --console --paths config --name 9bitdo-slot-inspect diagnostics/slot_inspect.py
+          python -m PyInstaller --clean --onefile --console --paths config --name 9bitdo-slot-repair diagnostics/slot_repair.py
       - name: Verify packaged entry points
         shell: pwsh
         run: |
@@ -75,6 +77,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Controller qualification self-test failed" }
           .\dist\9bitdo-slot-inspect.exe --self-test
           if ($LASTEXITCODE -ne 0) { throw "Slot inspector self-test failed" }
+          .\dist\9bitdo-slot-repair.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Settings repair self-test failed" }
           Copy-Item README.md dist/README.md
           Copy-Item docs/quick-start.md dist/READ_ME.md
           Copy-Item docs dist/docs -Recurse
@@ -90,6 +94,7 @@ jobs:
             dist/9bitdo-receiver-qualification.exe
             dist/9bitdo-controller-qualification.exe
             dist/9bitdo-slot-inspect.exe
+            dist/9bitdo-slot-repair.exe
             dist/README.md
             dist/READ_ME.md
             dist/docs/*.md
@@ -122,6 +127,7 @@ jobs:
           test -f package/9bitdo-receiver-qualification.exe
           test -f package/9bitdo-controller-qualification.exe
           test -f package/9bitdo-slot-inspect.exe
+          test -f package/9bitdo-slot-repair.exe
           test -f package/README.md
           test -f package/READ_ME.md
           test -f package/docs/receiver-qualification.md
@@ -131,7 +137,7 @@ jobs:
           test -f package/LICENSE-upstream.txt
           test -f package/samples/FF14.json
           test ! -e package/PRESET_GUIDE.md
-          (cd package && zip -r ../9BitDo-Studio-Windows.zip 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe 9bitdo-receiver-qualification.exe 9bitdo-controller-qualification.exe 9bitdo-slot-inspect.exe README.md READ_ME.md LICENSE-upstream.txt samples docs)
+          (cd package && zip -r ../9BitDo-Studio-Windows.zip 9bitdo-editor.exe 9bitdo-preflight.exe 9bitdo-xinput-check.exe 9bitdo-receiver-qualification.exe 9bitdo-controller-qualification.exe 9bitdo-slot-inspect.exe 9bitdo-slot-repair.exe README.md READ_ME.md LICENSE-upstream.txt samples docs)
           unzip -t 9BitDo-Studio-Windows.zip
           sha256sum 9BitDo-Studio-Windows.zip > 9BitDo-Studio-Windows.zip.sha256
       - name: Publish complete Windows development kit on GitHub Releases

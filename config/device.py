@@ -6,13 +6,15 @@ from __future__ import annotations
 import struct,time,json,zlib,os,uuid
 from datetime import datetime
 from pathlib import Path
-from profile import encode,decode,validate,defaults,HEADER,RECORD,VERSION,SEQ
+from profile import encode,decode,validate,defaults,ff14_preset,BUTTONS,HEADER,RECORD,VERSION,SEQ
 CID=0x9b00
 SLOT=0x0302  # XInput mode 3, third stock profile
 BASE=0x3000  # fourth macro, physical 0x6b000 verified from v1.10
 AREA=4096
 JOURNAL=1792
 READ_ATTEMPTS=3
+SLOT_CHUNK=16  # leave headroom in wireless vendor frames
+PROFILE_SIZE=HEADER.size+4*22*RECORD.size
 def backup_directory():
     # Keep recovery copies local to the current OS user, independent of the
     # download/extraction folder. No network path or portable-app dependency.
@@ -26,6 +28,36 @@ def automatic_backup_path():
     directory=backup_directory()
     directory.mkdir(parents=True,exist_ok=True)
     return directory/f"9bitdo-slot-backup-{datetime.now():%Y%m%d-%H%M%S-%f}-{uuid.uuid4().hex[:8]}.bin"
+
+class KnownSlotDamage(RuntimeError):
+    """Recognized damaged custom profile; requires an explicit repair action."""
+
+def damaged_sample_match(previous):
+    # The observed damaged 10 ms sample had a correct U2WL header, its
+    # original CRC, and only a few corrupted 32-byte frame-tail bytes.
+    # Reconstruct the known original sample; never accept arbitrary unknown
+    # stock data or an invalid/partially erased header.
+    if len(previous)!=AREA:return False
+    for gap in (10,15):
+        sample=ff14_preset()
+        for name in ("L4","R4"):sample[0][BUTTONS.index(name)]["gap"]=gap
+        target=encode(sample).ljust(AREA,b"\xff")
+        if previous[:HEADER.size]!=target[:HEADER.size]:continue
+        diff=[i for i,(a,b) in enumerate(zip(previous,target)) if a!=b]
+        if 0<len(diff)<=32 and all(HEADER.size<=i<PROFILE_SIZE and i%16 in (14,15) for i in diff):
+            return True
+    return False
+
+def has_valid_automatic_backup():
+    for p in backup_directory().glob("9bitdo-slot-backup-*.bin"):
+        try:
+            if p.stat().st_size!=AREA:continue
+            raw=p.read_bytes()
+            if raw==b"\xff"*AREA:return True
+            decode(raw[:PROFILE_SIZE])
+            return True
+        except (OSError,ValueError,struct.error):continue
+    return False
 
 def crc16(data):
     c=0xffff
@@ -81,7 +113,7 @@ class Device:
                     time.sleep(0.05)
             out+=d
         return bytes(out)
-    def slot(self):return self.read_bytes(0x102,SLOT,BASE,AREA)
+    def slot(self):return self.read_bytes(0x102,SLOT,BASE,AREA,SLOT_CHUNK)
     def config(self):return self.read_bytes(2,0,0,1592,45)
     def _set_reports(self,on):
         self.t.request(frame(7,int(on)),7)
@@ -100,18 +132,28 @@ class Device:
         # reserved sector yet. An erased slot means the embedded standard map.
         # Unknown or occupied stock macro data must still refuse to decode.
         if raw==b"\xff"*AREA and not status["valid"]:return defaults()
-        return decode_with_journal(raw)
-    def save(self,p,backup:Path|None=None):
+        try:return decode_with_journal(raw)
+        except (ValueError,struct.error) as ex:
+            if not status["valid"] and damaged_sample_match(raw) and has_valid_automatic_backup():
+                raise KnownSlotDamage("既知の設定データ破損を検出しました。復旧ツールで確認してから保存してください。") from ex
+            raise
+    def save(self,p,backup:Path|None=None,*,repair=False):
         raw=encode(validate(p))
         stage="保存前の安全確認（書き込みなし）"
         try:
-            self._guard()
+            initial=self._guard()
             stage="保存前のバックアップ読み取り（書き込みなし）"
             previous=self.slot()
             # Never erase an unknown existing macro, even if currently disabled.
+            damaged=False
             if previous!=b"\xff"*AREA:
-                try:decode(previous[:HEADER.size+4*22*RECORD.size])
-                except Exception as ex:raise RuntimeError("Reserved slot contains unknown data. No writes.") from ex
+                try:decode(previous[:PROFILE_SIZE])
+                except (ValueError,struct.error) as ex:
+                    damaged=(not initial["valid"] and damaged_sample_match(previous) and has_valid_automatic_backup())
+                    if not damaged:raise RuntimeError("Reserved slot contains unknown data. No writes.") from ex
+                    if not repair:raise KnownSlotDamage("既知の設定破損を検出しました。明示的な復旧のみ可能です。書き込みなし。") from ex
+            if repair:
+                if not damaged or self.slot()!=previous:raise RuntimeError("Known damaged slot or stable read no longer confirmed. No writes.")
             stage="保存前の自動バックアップ（書き込みなし）"
             if backup is None:backup=automatic_backup_path()
             # Exclusive creation: never overwrite a recovery copy. Ensure the
@@ -121,7 +163,8 @@ class Device:
                 f.flush()
                 os.fsync(f.fileno())
             stage="書き込み直前の安全確認（書き込みなし）"
-            self._guard()
+            status=self._guard()
+            if repair and (status["valid"] or self.slot()!=previous):raise RuntimeError("Damaged slot changed before erase. No writes.")
             stage="入力レポート停止（書き込みなし）"
             write_error=None
             try:
@@ -132,10 +175,10 @@ class Device:
                 stage="設定の書き込み（バックアップ済み、再保存せず確認）"
                 target=raw.ljust((len(raw)+31)//32*32,b"\xff")
                 body=b"\xff"*HEADER.size+target[HEADER.size:]
-                for off in range(0,len(body),32):
-                    self._write_chunk(BASE+off,body[off:off+32],BASE+len(body))
+                for off in range(0,len(body),SLOT_CHUNK):
+                    self._write_chunk(BASE+off,body[off:off+SLOT_CHUNK],BASE+len(body))
                 # Commit header last: interruption leaves invalid/empty profile, not partial active maps.
-                self._write_chunk(BASE,target[:32],BASE+len(body))
+                self._write_chunk(BASE,target[:SLOT_CHUNK],BASE+len(body))
             except Exception as ex:
                 write_error=ex
                 raise
@@ -154,8 +197,17 @@ class Device:
             stage="保存内容一致・本体への反映確認"
             status=self.probe(reload=True)
             if status["busy"]:raise RuntimeError("Saved and verified, but reload requires neutral controller or power cycle.")
+            # The reload request clears the firmware's cached store. Wait for
+            # the next neutral scan to validate the flash profile itself.
+            for _ in range(10):
+                status=self.probe()
+                if status["valid"]:break
+                time.sleep(0.15)
+            else:raise RuntimeError("保存内容は一致しましたが、本体側の検証が未完了です。電源再投入後に読み込みを確認してください。")
             status["backup_path"]=str(backup)
             return status
+        except KnownSlotDamage:
+            raise
         except Exception as ex:
             raise RuntimeError(f"{stage}: {ex}") from ex
     def _write_chunk(self,offset,data,total):
@@ -173,5 +225,6 @@ def decode_with_journal(raw):
         try:validate(p)
         except ValueError:p[0][r[4]]=old
     return p
+
 
 
